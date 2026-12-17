@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AlertaSafe EC | Sistema de Alerta Temprana de Phishing Localizado</title>
+    <!-- Tailwind CSS v3 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- FontAwesome 6.5.1 Free -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Estilos personalizados -->
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body class="min-h-screen flex flex-col bg-slate-50 text-slate-900 antialiased selection:bg-slate-200">
+
+    <!-- Contenedor de Notificaciones Toast en Tiempo Real -->
+    <div id="toast-container" aria-live="polite" class="fixed top-4 right-4 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Modal de Autenticación de Dos Factores (2FA / TOTP) -->
+    <div id="modal-2fa" role="dialog" aria-modal="true" aria-labelledby="modal-2fa-title" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl animate-fade-in">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-800">
+                        <i class="fa-solid fa-shield-halved text-lg"></i>
+                    </div>
+                    <div>
+                        <h3 id="modal-2fa-title" class="font-semibold text-base text-slate-900">Verificación 2FA Requerida</h3>
+                        <p class="text-xs text-slate-500">Acceso privilegiado: <span id="modal-2fa-role" class="text-slate-900 font-semibold">Moderador/Analista</span></p>
+                    </div>
+                </div>
+                <button type="button" onclick="close2FAModal()" aria-label="Cerrar modal 2FA" class="text-slate-400 hover:text-slate-900 p-2 rounded-lg hover:bg-slate-100 transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <p class="text-sm text-slate-600 mb-3 leading-relaxed">
+                Ingrese el código TOTP de 6 dígitos de su aplicación autenticadora para habilitar permisos de moderación y administración.
+            </p>
+
+            <div class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 mb-4">
+                <span class="text-xs text-slate-600">Código demo válido: <strong class="font-mono text-slate-900 bg-white px-1.5 py-0.5 rounded border border-slate-200">482910</strong></span>
+                <span class="text-[11px] font-mono text-slate-500 flex items-center gap-1">
+                    <i class="fa-regular fa-clock"></i> <span id="totp-timer">30s</span>
+                </span>
+            </div>
+
+            <form onsubmit="handle2FASubmit(event)">
+                <label for="input-2fa-code" class="sr-only">Código TOTP de 6 dígitos</label>
+                <input type="text" id="input-2fa-code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" value="482910"
+                    class="w-full text-center text-2xl font-mono tracking-[0.5em] bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl py-3 text-slate-900 outline-none mb-5 transition">
+
+                <div class="flex gap-2.5">
+                    <button type="button" onclick="close2FAModal()" class="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium text-sm transition">
+                        Cancelar
+                    </button>
+                    <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition">
+                        Verificar e Ingresar
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal de Login y Registro con Roles y Credenciales de Prueba -->
+    <div id="modal-auth" role="dialog" aria-modal="true" aria-labelledby="modal-auth-title" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl animate-fade-in my-auto">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <h3 id="modal-auth-title" class="font-bold text-base text-slate-900">Acceso a AlertaSafe EC</h3>
+                    <p class="text-xs text-slate-500">Control de Acceso Basado en Roles (RBAC + 2FA)</p>
+                </div>
+                <button type="button" onclick="closeAuthModal()" aria-label="Cerrar ventana de acceso" class="text-slate-400 hover:text-slate-900 p-2 rounded-lg hover:bg-slate-100 transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="flex gap-1 bg-slate-100 p-1 rounded-xl mb-4 border border-slate-200">
+                <button type="button" id="auth-tab-login" onclick="switchAuthMode('login')" class="flex-1 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm transition">
+                    Iniciar Sesión
+                </button>
+                <button type="button" id="auth-tab-register" onclick="switchAuthMode('register')" class="flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 transition">
+                    Registrarse
+                </button>
+            </div>
+
+            <form id="auth-form" onsubmit="handleAuthSubmit(event)" class="space-y-3">
+                <div id="auth-name-wrap" class="hidden">
+                    <label for="auth-name" class="block text-xs font-medium text-slate-600 mb-1">Nombre completo</label>
+                    <input type="text" id="auth-name" placeholder="Ej: María José Paredes" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none transition">
+                </div>
+
+                <div>
+                    <label for="auth-email" class="block text-xs font-medium text-slate-600 mb-1">Correo electrónico</label>
+                    <input type="email" id="auth-email" required placeholder="usuario@alertasafe.ec" value="admin@alertasafe.ec" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none transition">
+                </div>
+
+                <div>
+                    <label for="auth-password" class="block text-xs font-medium text-slate-600 mb-1">Contraseña</label>
+                    <input type="password" id="auth-password" required placeholder="••••••••" value="Admin2026!" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none transition">
+                </div>
+
+                <div id="auth-role-wrap" class="hidden">
+                    <label for="auth-register-role" class="block text-xs font-medium text-slate-600 mb-1">Rol solicitado</label>
+                    <select id="auth-register-role" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none transition">
+                        <option value="Usuario Reportador">Usuario Reportador (Acceso inmediato)</option>
+                        <option value="Moderador/Analista">Moderador/Analista (Requiere 2FA)</option>
+                        <option value="Administrador">Administrador (Requiere 2FA)</option>
+                    </select>
+                </div>
+
+                <button type="submit" id="auth-submit-btn" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium transition">
+                    Ingresar al Sistema
+                </button>
+            </form>
+
+            <!-- Recuadro de Credenciales Operativas de Prueba -->
+            <div class="mt-4 pt-4 border-t border-slate-200">
+                <p class="text-[11px] font-semibold text-slate-600 mb-2 flex items-center gap-1.5">
+                    <i class="fa-solid fa-key text-slate-400"></i> Credenciales Operativas de Prueba (clic para autocompletar):
+                </p>
+                <div class="space-y-1.5 text-[11px] font-mono">
+                    <button type="button" onclick="fillCreds('admin@alertasafe.ec','Admin2026!')" class="w-full text-left px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition flex items-center justify-between gap-2">
+                        <span><strong class="text-slate-900">Admin:</strong> admin@alertasafe.ec</span>
+                        <span class="text-slate-400">Admin2026!</span>
+                    </button>
+                    <button type="button" onclick="fillCreds('analista@alertasafe.ec','Analista2026!')" class="w-full text-left px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition flex items-center justify-between gap-2">
+                        <span><strong class="text-slate-900">Analista:</strong> analista@alertasafe.ec</span>
+                        <span class="text-slate-400">Analista2026!</span>
+                    </button>
+                    <button type="button" onclick="fillCreds('usuario@alertasafe.ec','Usuario2026!')" class="w-full text-left px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition flex items-center justify-between gap-2">
+                        <span><strong class="text-slate-900">Usuario:</strong> usuario@alertasafe.ec</span>
+                        <span class="text-slate-400">Usuario2026!</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Vista Previa de Captura de Pantalla (Evidencia de Reporte) -->
+    <div id="modal-screenshot" role="dialog" aria-modal="true" aria-labelledby="modal-shot-title" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-5 shadow-xl animate-fade-in">
+            <div class="flex items-center justify-between mb-3">
+                <div>
+                    <h3 id="modal-shot-title" class="font-semibold text-sm text-slate-900">Evidencia Adjunta</h3>
+                    <p id="modal-shot-subtitle" class="text-xs text-slate-500 font-mono truncate max-w-xs"></p>
+                </div>
+                <button type="button" onclick="closeScreenshotModal()" aria-label="Cerrar vista previa" class="text-slate-400 hover:text-slate-900 p-2 rounded-lg hover:bg-slate-100 transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-2 flex items-center justify-center max-h-[65vh] overflow-hidden">
+                <img id="modal-shot-img" src="" alt="Captura de evidencia" class="max-h-[60vh] rounded-lg object-contain">
+            </div>
+        </div>
+    </div>
+
+    <!-- Barra de Navegación Superior -->
+    <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-slate-200">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16 gap-3">
+                <!-- Identidad -->
+                <div class="flex items-center gap-3 shrink-0">
+                    <div class="w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center shadow-sm">
+                        <i class="fa-solid fa-shield-halved text-white text-sm"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="font-bold text-base tracking-tight text-slate-900">AlertaSafe<span class="text-slate-400 font-medium">EC</span></span>
+                            <span class="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Motor Activo
+                            </span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 hidden sm:block">Alerta Temprana Anti-Phishing LATAM</p>
+                    </div>
+                </div>
+
+                <!-- Navegación Central (Escritorio) -->
+                <nav aria-label="Navegación principal" class="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                    <button type="button" onclick="switchTab('scanner')" id="nav-scanner" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-2 bg-white text-slate-900 shadow-sm">
+                        <i class="fa-solid fa-magnifying-glass text-xs"></i> Analizar / Reportar
+                    </button>
+                    <button type="button" onclick="switchTab('moderation')" id="nav-moderation" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-2 text-slate-500 hover:text-slate-900">
+                        <i class="fa-solid fa-gavel text-xs"></i> Moderación
+                        <span id="badge-pending" class="ml-0.5 px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-amber-100 text-amber-800 border border-amber-200">2</span>
+                    </button>
+                    <button type="button" onclick="switchTab('audit')" id="nav-audit" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-2 text-slate-500 hover:text-slate-900">
+                        <i class="fa-solid fa-file-shield text-xs"></i> Bitácora
+                    </button>
+                </nav>
+
+                <!-- Controles de Sesión y Rol -->
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="openAuthModal()" id="btn-open-auth" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
+                        <i class="fa-regular fa-user text-slate-400"></i>
+                        <span id="auth-user-label" class="hidden sm:inline">Acceder</span>
+                    </button>
+
+                    <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 hover:border-slate-300 transition">
+                        <i class="fa-solid fa-user-shield text-xs text-slate-500"></i>
+                        <label for="role-selector" class="sr-only">Seleccionar rol operativo</label>
+                        <select id="role-selector" onchange="handleRoleChange(this.value)" class="bg-transparent text-xs font-medium text-slate-700 outline-none cursor-pointer max-w-[140px] sm:max-w-none">
+                            <option value="Usuario Reportador">Usuario Reportador</option>
+                            <option value="Moderador/Analista">Moderador/Analista (2FA)</option>
+                            <option value="Administrador">Administrador (2FA)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Navegación Móvil -->
+            <nav aria-label="Navegación móvil" class="flex md:hidden items-center justify-around py-2 border-t border-slate-100 gap-1.5">
+                <button type="button" onclick="switchTab('scanner')" id="mob-scanner" class="mob-btn flex-1 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-white transition">
+                    Analizar
+                </button>
+                <button type="button" onclick="switchTab('moderation')" id="mob-moderation" class="mob-btn flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 transition">
+                    Moderación (<span id="badge-pending-mob">2</span>)
+                </button>
+                <button type="button" onclick="switchTab('audit')" id="mob-audit" class="mob-btn flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 transition">
+                    Bitácora
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+
+        <!-- Tarjetas de Métricas Globales -->
+        <section aria-label="Indicadores del sistema" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 hover:border-slate-300 transition shadow-sm">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
+                    <i class="fa-solid fa-ban text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500 font-medium">Phishing Bloqueado</p>
+                    <p id="stat-blocked" class="text-xl sm:text-2xl font-bold text-slate-900">142</p>
+                </div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 hover:border-slate-300 transition shadow-sm">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
+                    <i class="fa-solid fa-clock text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500 font-medium">En Revisión</p>
+                    <p id="stat-pending" class="text-xl sm:text-2xl font-bold text-slate-900">2</p>
+                </div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 hover:border-slate-300 transition shadow-sm">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
+                    <i class="fa-solid fa-bolt text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500 font-medium">Latencia Motor</p>
+                    <p id="stat-latency" class="text-xl sm:text-2xl font-bold text-slate-900">~180 <span class="text-xs font-normal text-slate-400">ms</span></p>
+                </div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 hover:border-slate-300 transition shadow-sm">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
+                    <i class="fa-solid fa-link text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500 font-medium">Logs Verificados</p>
+                    <p id="stat-logs" class="text-xl sm:text-2xl font-bold text-slate-900">0</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- PESTAÑA 1: ANALIZADOR AUTOMÁTICO Y REPORTE MULTI-CANAL         -->
+        <!-- ============================================================== -->
+        <section id="tab-scanner" class="space-y-6 animate-fade-in">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+                <!-- Columna Izquierda: Motor de Análisis + Reporte Multi-Canal -->
+                <div class="lg:col-span-7 space-y-6">
+
+                    <!-- Tarjeta: Motor de Análisis de URLs (< 2.0s) -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm">
+                        <div class="mb-5">
+                            <div class="flex items-center justify-between gap-2">
+                                <h1 class="text-lg font-bold text-slate-900">Verificar Enlace Sospechoso</h1>
+                                <span class="text-[11px] font-mono text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">SLA &lt; 2.0s</span>
+                            </div>
+                            <p class="text-sm text-slate-500 mt-1">
+                                Pega cualquier enlace recibido por SMS o WhatsApp. Te diremos de forma clara si es seguro abrirlo.
+                            </p>
+                        </div>
+
+                        <form id="analyze-form" onsubmit="handleAnalyze(event)" class="space-y-3">
+                            <div class="relative flex flex-col sm:flex-row gap-2">
+                                <div class="relative flex-1">
+                                    <i class="fa-solid fa-link absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+                                    <label for="url-input" class="sr-only">Dirección web o enlace a analizar</label>
+                                    <input type="text" id="url-input" required placeholder="Ej: http://bono-solidario-ec.xyz/reclamar"
+                                        class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl pl-10 pr-4 py-3 text-sm text-slate-900 placeholder-slate-400 outline-none transition">
+                                </div>
+                                <button type="submit" id="btn-analyze" class="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white font-medium text-sm transition flex items-center justify-center gap-2 shrink-0 disabled:opacity-70">
+                                    <i id="btn-analyze-icon" class="fa-solid fa-magnifying-glass text-xs"></i>
+                                    <span id="btn-analyze-text">Analizar URL</span>
+                                </button>
+                            </div>
+
+                            <!-- Pruebas Rápidas en 1 Clic -->
+                            <div class="flex flex-wrap items-center gap-2 pt-1">
+                                <span class="text-xs text-slate-500 font-medium">Pruebas rápidas:</span>
+                                <button type="button" onclick="quickAnalyze('http://banco-pichincha-bloqueo-urgente.xyz/login')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
+                                    Phishing Bancario
+                                </button>
+                                <button type="button" onclick="quickAnalyze('https://bit.ly/bono-gobierno-ec-2026')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
+                                    Acortador Sospechoso
+                                </button>
+                                <button type="button" onclick="quickAnalyze('https://www.gob.ec')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
+                                    Sitio Oficial Seguro
+                                </button>
+                                <button type="button" onclick="quickAnalyze('http://yape-bono-seguro.pe.top/validar')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
+                                    Estafa LATAM (.pe)
+                                </button>
+                            </div>
+                        </form>
+
+                        <!-- Indicador Visual de Escaneo en Tiempo Real -->
+                        <div id="scan-progress-wrap" class="hidden mt-5 pt-5 border-t border-slate-100">
+                            <div class="flex items-center justify-between text-xs text-slate-600 mb-2">
+                                <span id="scan-step-label" class="font-medium flex items-center gap-2">
+                                    <i class="fa-solid fa-spinner fa-spin text-slate-700"></i> Iniciando inspección multicapa...
+                                </span>
+                                <span id="scan-elapsed-live" class="font-mono text-slate-500">0 ms</span>
+                            </div>
+                            <div class="w-full h-1.5 bg-slate-100 rounded-full scan-progress-bar"></div>
+                        </div>
+
+                        <!-- Resultado del Análisis (Semaforización Visual + Desglose Técnico) -->
+                        <div id="result-container" class="hidden mt-6 pt-6 border-t border-slate-100 animate-fade-in">
+                            <div id="result-banner" class="rounded-2xl p-5 border flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left transition-all">
+                                <div id="result-icon-wrap" class="relative w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0">
+                                    <i id="result-icon" class="fa-solid fa-circle-check"></i>
+                                </div>
+                                <div class="flex-1 min-w-0">
+                                    <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1">
+                                        <span id="result-badge" class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full"></span>
+                                        <span id="result-time" class="text-xs font-mono text-slate-600"></span>
+                                    </div>
+                                    <h2 id="result-title" class="text-base font-bold text-slate-900"></h2>
+                                    <p id="result-desc" class="text-sm text-slate-700 mt-0.5"></p>
+                                    <p id="result-advice" class="text-xs text-slate-600 mt-2 bg-white/80 border border-slate-200/80 rounded-lg px-3 py-1.5 inline-block"></p>
+                                </div>
+                                <div class="text-center shrink-0 bg-white rounded-xl px-4 py-2.5 border border-slate-200">
+                                    <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Riesgo</p>
+                                    <p id="result-score" class="text-xl font-bold"></p>
+                                </div>
+                            </div>
+
+                            <!-- Desglose Técnico de 6 Capas -->
+                            <div class="mt-4">
+                                <div class="flex items-center justify-between mb-2">
+                                    <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Desglose Técnico del Motor</span>
+                                    <button type="button" onclick="prefillReportFromScan()" class="text-xs font-medium text-slate-700 hover:text-slate-900 underline underline-offset-2 transition">
+                                        Reportar este enlace
+                                    </button>
+                                </div>
+                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5" id="result-checks"></div>
+                            </div>
+
+                            <!-- Detalle de redirección / hallazgos -->
+                            <div id="result-findings" class="hidden mt-3 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600"></div>
+                        </div>
+                    </div>
+
+                    <!-- Tarjeta: Módulo de Reporte Multi-Canal -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm">
+                        <h2 class="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
+                            <i class="fa-regular fa-paper-plane text-slate-500 text-sm"></i> Reportar Enlace Sospechoso
+                        </h2>
+                        <p class="text-xs text-slate-500 mb-4">
+                            Ayuda a proteger a otras personas enviando enlaces recibidos por Web, WhatsApp o SMS al panel de analistas.
+                        </p>
+
+                        <form id="report-form" onsubmit="handleReportSubmit(event)" class="space-y-4">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label for="report-url" class="block text-xs font-medium text-slate-600 mb-1">URL Sospechosa</label>
+                                    <input type="text" id="report-url" required placeholder="https://ejemplo-sospechoso.ec"
+                                        class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none transition">
+                                </div>
+                                <div>
+                                    <label for="report-channel" class="block text-xs font-medium text-slate-600 mb-1">Canal de Origen</label>
+                                    <select id="report-channel" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none transition">
+                                        <option value="WhatsApp">WhatsApp</option>
+                                        <option value="SMS (Smishing)">SMS (Smishing)</option>
+                                        <option value="Web">Web / Navegador</option>
+                                        <option value="Correo Electrónico">Correo Electrónico</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label for="report-context" class="block text-xs font-medium text-slate-600 mb-1">Contexto del Mensaje</label>
+                                <textarea id="report-context" rows="2" required placeholder="Ej: Estimado cliente, su cuenta bancaria ha sido bloqueada, valide sus datos aquí..."
+                                    class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none resize-none transition"></textarea>
+                            </div>
+
+                            <div>
+                                <label for="report-screenshot" class="block text-xs font-medium text-slate-600 mb-1">Captura de pantalla (opcional)</label>
+                                <div class="flex flex-wrap items-center gap-3">
+                                    <input type="file" id="report-screenshot" accept="image/*" onchange="previewScreenshot(event)"
+                                        class="block flex-1 min-w-0 text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-200 file:text-xs file:font-medium file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 transition cursor-pointer">
+                                    <button type="button" id="btn-clear-shot" onclick="clearScreenshot()" class="hidden text-xs text-slate-600 hover:text-red-600 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-red-200 transition shrink-0">
+                                        <i class="fa-solid fa-trash mr-1"></i> Quitar
+                                    </button>
+                                </div>
+                                <div id="screenshot-preview-wrap" class="hidden mt-3 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                                    <div class="flex items-center justify-between text-[11px] text-slate-500 mb-1.5">
+                                        <span id="screenshot-file-info" class="font-mono truncate"></span>
+                                        <span class="text-slate-400">Vista previa lista</span>
+                                    </div>
+                                    <img id="screenshot-preview" src="" alt="Vista previa de captura" class="max-h-40 rounded-lg border border-slate-200 object-contain bg-white mx-auto">
+                                </div>
+                            </div>
+
+                            <button type="submit" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition flex items-center justify-center gap-2">
+                                <i class="fa-solid fa-plus text-xs"></i> Enviar Reporte
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Columna Derecha: Simulador de Extensión Manifest V3 + Feed Comunitario -->
+                <div class="lg:col-span-5 space-y-6">
+
+                    <!-- Widget Simulador de Extensión de Navegador (Manifest V3) -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                        <div class="flex items-center justify-between mb-3">
+                            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                                <i class="fa-brands fa-chrome text-slate-700"></i> Simulador Extensión Manifest V3
+                            </span>
+                            <span id="ext-sync-pill" class="text-[10px] bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full font-medium">
+                                Sincronizado
+                            </span>
+                        </div>
+
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
+                            <!-- Barra superior simulada del navegador -->
+                            <div class="bg-slate-100 px-3 py-2 flex items-center gap-2 border-b border-slate-200">
+                                <div class="flex gap-1.5 shrink-0">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+                                    <span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+                                    <span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+                                </div>
+                                <div id="ext-url-bar" class="flex-1 bg-white border border-slate-200 text-[11px] font-mono text-slate-600 px-2.5 py-1 rounded truncate">
+                                    https://www.gob.ec
+                                </div>
+                                <!-- Icono de la extensión con indicador semáforo -->
+                                <div class="relative flex items-center gap-1 bg-white border border-slate-200 rounded-md px-1.5 py-0.5 shrink-0" title="AlertaSafe EC Extension">
+                                    <i class="fa-solid fa-shield-halved text-[11px] text-slate-700"></i>
+                                    <span id="ext-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 transition-colors"></span>
+                                </div>
+                            </div>
+
+                            <!-- Popup / Alerta de la Extensión -->
+                            <div class="p-4 text-center bg-white">
+                                <div id="ext-status-icon" class="w-11 h-11 mx-auto rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center text-lg mb-2.5 transition-colors">
+                                    <i class="fa-solid fa-circle-check"></i>
+                                </div>
+                                <h3 id="ext-status-title" class="font-semibold text-sm text-slate-900">Sitio Verificado y Seguro</h3>
+                                <p id="ext-status-sub" class="text-xs text-slate-500 mt-1">Sin reportes de phishing en la red AlertaSafe EC.</p>
+
+                                <!-- Barra de estado técnico Manifest V3 -->
+                                <div class="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+                                    <span id="ext-rule-mode" class="font-mono">declarativeNetRequest: ALLOW</span>
+                                    <button type="button" onclick="toggleExtOverlayPreview()" class="text-slate-700 hover:text-slate-900 font-medium underline underline-offset-2">
+                                        Ver vista página
+                                    </button>
+                                </div>
+
+                                <!-- Vista previa de bloqueo/banner en página (toggle) -->
+                                <div id="ext-page-overlay" class="hidden mt-3 p-3 rounded-xl border border-slate-200 bg-slate-50 text-left animate-fade-in">
+                                    <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Simulación en pestaña activa</p>
+                                    <div id="ext-overlay-box" class="rounded-lg p-2.5 border text-xs bg-emerald-50 border-emerald-200 text-emerald-800">
+                                        Navegación protegida sin bloqueos activos.
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Alertas Comunitarias Recientes -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+                        <div class="flex items-center justify-between mb-4">
+                            <h2 class="font-semibold text-sm text-slate-900 flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full bg-slate-500"></span> Alertas Comunitarias Recientes
+                            </h2>
+                            <span class="text-[11px] text-slate-400">Actualizado en vivo</span>
+                        </div>
+                        <div id="community-feed" class="space-y-2.5 max-h-[360px] overflow-y-auto pr-1"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- PESTAÑA 2: PANEL DE MODERACIÓN Y CLASIFICACIÓN                 -->
+        <!-- ============================================================== -->
+        <section id="tab-moderation" class="hidden space-y-6 animate-fade-in">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900">Panel de Moderación y Clasificación</h2>
+                        <p class="text-sm text-slate-500 mt-0.5">Evalúa los reportes comunitarios para actualizar la lista negra global en tiempo real.</p>
+                    </div>
+                    <div id="role-warning" class="text-xs bg-slate-100 border border-slate-200 text-slate-700 px-3.5 py-2 rounded-xl flex items-center gap-2">
+                        <i id="mod-lock-icon" class="fa-solid fa-lock text-slate-500"></i>
+                        <span>Rol actual: <strong id="mod-role-label" class="text-slate-900">Usuario Reportador</strong></span>
+                        <button type="button" id="btn-quick-elevate" onclick="openAuthModal()" class="ml-1 underline underline-offset-2 font-medium text-slate-800 hover:text-slate-900">
+                            Autenticar
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Buscador en Vivo y Filtros por Estado -->
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+                    <div class="relative flex-1 max-w-md">
+                        <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <label for="mod-search" class="sr-only">Buscar reportes</label>
+                        <input type="text" id="mod-search" oninput="renderModerationTable()" placeholder="Buscar por ID, URL, canal, contexto o estado..."
+                            class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-900 outline-none transition">
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5" id="mod-status-filters">
+                        <button type="button" onclick="setModStatusFilter('ALL')" data-filter="ALL" class="mod-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-white transition">Todos</button>
+                        <button type="button" onclick="setModStatusFilter('En Revisión')" data-filter="En Revisión" class="mod-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition">En Revisión</button>
+                        <button type="button" onclick="setModStatusFilter('Phishing Confirmado')" data-filter="Phishing Confirmado" class="mod-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition">Phishing</button>
+                        <button type="button" onclick="setModStatusFilter('Sitio Seguro')" data-filter="Sitio Seguro" class="mod-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition">Seguros</button>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                                <th class="pb-3 pr-4 font-semibold">URL / Canal</th>
+                                <th class="pb-3 px-4 font-semibold">Contexto y Evidencia</th>
+                                <th class="pb-3 px-4 font-semibold">Riesgo</th>
+                                <th class="pb-3 px-4 font-semibold">Estado</th>
+                                <th class="pb-3 pl-4 text-right font-semibold">Clasificación</th>
+                            </tr>
+                        </thead>
+                        <tbody id="moderation-table-body" class="divide-y divide-slate-100 text-sm"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Lista Negra Global Activa -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                    <div>
+                        <h3 class="text-sm font-bold text-slate-900">Lista Negra Global Sincronizada</h3>
+                        <p class="text-xs text-slate-500">Dominios bloqueados automáticamente por el motor de análisis y la extensión Manifest V3.</p>
+                    </div>
+                    <span id="blacklist-count-pill" class="text-xs font-mono bg-slate-100 border border-slate-200 text-slate-700 px-2.5 py-1 rounded-full self-start sm:self-auto">0 dominios</span>
+                </div>
+                <div id="blacklist-tags" class="flex flex-wrap gap-2"></div>
+            </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- PESTAÑA 3: BITÁCORA Y LOGS DE AUDITORÍA INMUTABLES             -->
+        <!-- ============================================================== -->
+        <section id="tab-audit" class="hidden space-y-6 animate-fade-in">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900">Bitácora Inmutable de Auditoría</h2>
+                        <p class="text-sm text-slate-500 mt-0.5">Registro encadenado criptográficamente con SHA-256 (sin edición ni eliminación).</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" onclick="verifyAuditIntegrity()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition flex items-center gap-2">
+                            <i class="fa-solid fa-check-double"></i> Verificar Integridad SHA-256
+                        </button>
+                        <button type="button" onclick="exportAuditCSV()" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium transition flex items-center gap-2">
+                            <i class="fa-solid fa-download"></i> Exportar a CSV
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Banner de Resultado de Verificación SHA-256 -->
+                <div id="audit-verify-banner" class="hidden mb-4 p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3"></div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                                <th class="pb-3 pr-3 font-semibold">ID / Fecha-Hora</th>
+                                <th class="pb-3 px-3 font-semibold">IP Origen</th>
+                                <th class="pb-3 px-3 font-semibold">Usuario / Rol</th>
+                                <th class="pb-3 px-3 font-semibold">Acción / Detalle</th>
+                                <th class="pb-3 pl-3 font-semibold">Cadena SHA-256</th>
+                            </tr>
+                        </thead>
+                        <tbody id="audit-table-body" class="divide-y divide-slate-100 text-xs font-mono"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-slate-200 py-5 text-center text-xs text-slate-500 bg-white">
+        AlertaSafe EC &copy; 2026 &mdash; Sistema de Alerta Temprana Anti-Phishing Localizado | Arquitectura Cero-Confianza
+    </footer>
+
+    <!-- Lógica Modular -->
+    <script src="app.js"></script>
+</body>
+</html>

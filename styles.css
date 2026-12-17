@@ -1,0 +1,138 @@
+/* ==========================================================================
+   AlertaSafe EC — Estilos Minimalistas y Semaforización Semántica
+   Paleta base estricta: Blanco (#FFFFFF / #F8FAFC) y Grises (#E2E8F0, #64748B, #0F172A)
+   Acentos exclusivos de estado: Verde (Seguro), Ámbar (Sospechoso), Rojo (Phishing)
+   ========================================================================== */
+
+:root {
+    --bg-canvas: #F8FAFC;
+    --bg-surface: #FFFFFF;
+    --border-subtle: #E2E8F0;
+    --text-muted: #64748B;
+    --text-primary: #0F172A;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+}
+
+/* Transiciones suaves para vistas y tarjetas */
+@keyframes fadeSlideIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.animate-fade-in {
+    animation: fadeSlideIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Pulso sutil para alertas críticas en el semáforo */
+@keyframes pulseRing {
+    0% {
+        transform: scale(0.95);
+        opacity: 0.55;
+    }
+    50% {
+        transform: scale(1.1);
+        opacity: 0.15;
+    }
+    100% {
+        transform: scale(0.95);
+        opacity: 0.55;
+    }
+}
+
+.pulse-active::before {
+    content: '';
+    position: absolute;
+    inset: -5px;
+    border-radius: 9999px;
+    background: currentColor;
+    animation: pulseRing 2s infinite ease-in-out;
+    z-index: 0;
+    pointer-events: none;
+}
+
+.pulse-active > i {
+    position: relative;
+    z-index: 1;
+}
+
+/* Barra de escaneo en tiempo real */
+@keyframes scanSweep {
+    0% {
+        transform: translateX(-100%);
+    }
+    100% {
+        transform: translateX(250%);
+    }
+}
+
+.scan-progress-bar {
+    position: relative;
+    overflow: hidden;
+}
+
+.scan-progress-bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(90deg, transparent, #0F172A, transparent);
+    animation: scanSweep 0.9s infinite ease-in-out;
+}
+
+/* Line clamp fallback para navegadores sin plugin */
+.line-clamp-1 {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.line-clamp-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* Scrollbar minimalista */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: #F1F5F9;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #CBD5E1;
+    border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #94A3B8;
+}
+
+/* Focus ring accesible en tonos neutros */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+    outline: 2px solid #0F172A;
+    outline-offset: 2px;
+}

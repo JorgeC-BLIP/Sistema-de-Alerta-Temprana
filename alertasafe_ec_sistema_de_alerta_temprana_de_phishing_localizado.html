@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AlertaSafe EC | Sistema de Alerta Temprana de Phishing Localizado</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Phosphor Icons / FontAwesome para iconografía de seguridad -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eff6ff',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+        /* Animaciones minimalistas y fluidas */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.95); opacity: 0.6; }
+            50% { transform: scale(1.08); opacity: 0.2; }
+            100% { transform: scale(0.95); opacity: 0.6; }
+        }
+        .pulse-active::before {
+            content: '';
+            position: absolute;
+            inset: -5px;
+            border-radius: 9999px;
+            background: currentColor;
+            animation: pulse-ring 2s infinite ease-in-out;
+            z-index: -1;
+        }
+        @keyframes fadeSlideIn {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeSlideIn 0.28s ease-out forwards;
+        }
+        /* Scrollbar minimalista */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-50 text-slate-900 antialiased selection:bg-slate-200">
+
+    <!-- Contenedor de Notificaciones Toast (Reemplaza alert()) -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Modal de Autenticación 2FA -->
+    <div id="modal-2fa" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/30 backdrop-blur-xs p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl animate-fade-in">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700">
+                        <i class="fa-solid fa-shield-halved text-lg"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold text-base text-slate-900">Verificación 2FA Requerida</h3>
+                        <p class="text-xs text-slate-500">Acceso para <span id="modal-2fa-role" class="text-slate-900 font-semibold">Analista</span></p>
+                    </div>
+                </div>
+                <button onclick="close2FAModal()" class="text-slate-400 hover:text-slate-900 p-2 rounded-lg hover:bg-slate-100 transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <p class="text-sm text-slate-600 mb-4 leading-relaxed">
+                Ingrese el código TOTP de 6 dígitos generado por su autenticador. <br>
+                <span class="text-xs text-slate-700 font-mono bg-slate-100 border border-slate-200 px-2 py-0.5 rounded mt-1.5 inline-block">Código demo válido: 482910</span>
+            </p>
+            <input type="text" id="input-2fa-code" maxlength="6" placeholder="000000" value="482910"
+                class="w-full text-center text-2xl font-mono tracking-[0.5em] bg-slate-50 border border-slate-200 focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 rounded-xl py-3 text-slate-900 outline-none mb-5 transition">
+            <div class="flex gap-2.5">
+                <button onclick="close2FAModal()" class="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 font-medium text-sm transition">
+                    Cancelar
+                </button>
+                <button onclick="verify2FA()" class="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition">
+                    Verificar e Ingresar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Login / Registro (Credenciales Operativas) -->
+    <div id="modal-auth" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/30 backdrop-blur-xs p-4">
+        <div class="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-xl animate-fade-in">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <h3 class="font-bold text-base text-slate-900">Acceso a AlertaSafe EC</h3>
+                    <p class="text-xs text-slate-500">Gestión de Usuarios y Roles (TLS 1.3)</p>
+                </div>
+                <button onclick="closeAuthModal()" class="text-slate-400 hover:text-slate-900 p-2 rounded-lg hover:bg-slate-100 transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="flex gap-1 bg-slate-100 p-1 rounded-xl mb-4">
+                <button type="button" id="auth-tab-login" onclick="switchAuthMode('login')" class="flex-1 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-xs transition">Iniciar Sesión</button>
+                <button type="button" id="auth-tab-register" onclick="switchAuthMode('register')" class="flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 transition">Registrarse</button>
+            </div>
+
+            <form onsubmit="handleAuthSubmit(event)" class="space-y-3">
+                <div id="auth-name-wrap" class="hidden">
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Nombre completo</label>
+                    <input type="text" id="auth-name" placeholder="Ej: Carlos Mendoza" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Correo electrónico</label>
+                    <input type="email" id="auth-email" required placeholder="usuario@alertasafe.ec" value="admin@alertasafe.ec" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Contraseña</label>
+                    <input type="password" id="auth-password" required placeholder="••••••••" value="Admin2026!" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2 text-sm text-slate-900 outline-none">
+                </div>
+                <button type="submit" id="auth-submit-btn" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium transition">
+                    Ingresar al Sistema
+                </button>
+            </form>
+
+            <div class="mt-4 pt-3 border-t border-slate-100">
+                <p class="text-[11px] font-semibold text-slate-500 mb-2">Credenciales operativas de prueba (clic para autocompletar):</p>
+                <div class="space-y-1.5 text-[11px] font-mono">
+                    <button type="button" onclick="fillCreds('admin@alertasafe.ec','Admin2026!')" class="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition">
+                        <strong>Admin:</strong> admin@alertasafe.ec / Admin2026!
+                    </button>
+                    <button type="button" onclick="fillCreds('analista@alertasafe.ec','Analista2026!')" class="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition">
+                        <strong>Analista:</strong> analista@alertasafe.ec / Analista2026!
+                    </button>
+                    <button type="button" onclick="fillCreds('usuario@alertasafe.ec','Usuario2026!')" class="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition">
+                        <strong>Usuario:</strong> usuario@alertasafe.ec / Usuario2026!
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Barra de Navegación Superior -->
+    <header class="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16 gap-4">
+                <!-- Logo -->
+                <div class="flex items-center gap-3">
+                    <div class="w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center shadow-sm">
+                        <i class="fa-solid fa-radar text-white text-sm"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="font-bold text-base tracking-tight text-slate-900">AlertaSafe<span class="text-slate-400 font-medium">EC</span></span>
+                            <span class="hidden sm:inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> En Vivo
+                            </span>
+                        </div>
+                        <p class="text-[11px] text-slate-400 hidden sm:block">Red Comunitaria Anti-Phishing</p>
+                    </div>
+                </div>
+
+                <!-- Navegación Central (Desktop) -->
+                <nav class="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+                    <button onclick="switchTab('scanner')" id="nav-scanner" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-2 bg-white text-slate-900 shadow-xs">
+                        <i class="fa-solid fa-magnifying-glass text-xs"></i> Analizar / Reportar
+                    </button>
+                    <button onclick="switchTab('moderation')" id="nav-moderation" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-2 text-slate-500 hover:text-slate-900">
+                        <i class="fa-solid fa-gavel text-xs"></i> Moderación
+                        <span id="badge-pending" class="ml-0.5 px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-slate-200 text-slate-700">3</span>
+                    </button>
+                    <button onclick="switchTab('audit')" id="nav-audit" class="nav-btn px-4 py-1.5 rounded-lg text-sm font-medium transition flex items-center gap-2 text-slate-500 hover:text-slate-900">
+                        <i class="fa-solid fa-file-shield text-xs"></i> Bitácora
+                <!-- Selector de Rol y Botón Login -->
+                <div class="flex items-center gap-2">
+                    <button onclick="openAuthModal()" class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition">
+                        <i class="fa-regular fa-user text-slate-400"></i> Acceder
+                    </button>
+                    <div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 hover:border-slate-300 transition">
+                        <i class="fa-solid fa-user-shield text-xs text-slate-500"></i>
+                        <select id="role-selector" onchange="handleRoleChange(this.value)" class="bg-transparent text-xs font-medium text-slate-700 outline-none cursor-pointer">
+                            <option value="Usuario Reportador">Usuario Reportador</option>
+                            <option value="Moderador/Analista">Moderador/Analista (2FA)</option>
+                            <option value="Administrador">Administrador (2FA)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Navegación Móvil -->
+            <div class="flex md:hidden items-center justify-around py-2 border-t border-slate-100 gap-1">
+                <button onclick="switchTab('scanner')" id="mob-scanner" class="mob-btn flex-1 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-white transition">
+                    Analizar
+                </button>
+                <button onclick="switchTab('moderation')" id="mob-moderation" class="mob-btn flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 transition">
+                    Moderación (<span id="badge-pending-mob">3</span>)
+                </button>
+                <button onclick="switchTab('audit')" id="mob-audit" class="mob-btn flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 transition">
+                    Logs
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+
+        <!-- TARJETAS DE MÉTRICAS GLOBALES -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 hover:border-slate-300 transition shadow-xs">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+                    <i class="fa-solid fa-ban text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500 font-medium">Phishing Bloqueado</p>
+                    <p id="stat-blocked" class="text-xl sm:text-2xl font-bold text-slate-900">142</p>
+                </div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 hover:border-slate-300 transition shadow-xs">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+                    <i class="fa-solid fa-clock text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500 font-medium">En Revisión</p>
+                    <p id="stat-pending" class="text-xl sm:text-2xl font-bold text-slate-900">3</p>
+                </div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 hover:border-slate-300 transition shadow-xs">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+                    <i class="fa-solid fa-bolt text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500 font-medium">Latencia Motor</p>
+                    <p id="stat-latency" class="text-xl sm:text-2xl font-bold text-slate-900">~180 <span class="text-xs font-normal text-slate-400">ms</span></p>
+                </div>
+            </div>
+            <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 hover:border-slate-300 transition shadow-xs">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+                    <i class="fa-solid fa-link text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-500 font-medium">Logs Verificados</p>
+                    <p id="stat-logs" class="text-xl sm:text-2xl font-bold text-slate-900">4</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ============================================================== -->
+        <!-- PESTAÑA 1: ANALIZADOR Y REPORTE COMUNITARIO (USUARIO FINAL)    -->
+        <!-- ============================================================== -->
+        <section id="tab-scanner" class="space-y-6 animate-fade-in">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                
+                <!-- Columna Izquierda: Motor de Análisis Rápido -->
+                <div class="lg:col-span-7 space-y-6">
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
+                        <div class="mb-5">
+                            <h2 class="text-lg font-bold text-slate-900">Verificar Enlace Sospechoso</h2>
+                            <p class="text-sm text-slate-500 mt-0.5">Pega cualquier enlace recibido por SMS o WhatsApp para analizarlo en tiempo real.</p>
+                        </div>
+
+                        <!-- Buscador / Analizador -->
+                        <form id="analyze-form" onsubmit="handleAnalyze(event)" class="space-y-3">
+                            <div class="relative flex flex-col sm:flex-row gap-2">
+                                <div class="relative flex-1">
+                                    <i class="fa-solid fa-link absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+                                    <input type="text" id="url-input" required placeholder="Ej: http://bono-solidario-ec.xyz/reclamar"
+                                        class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 rounded-xl pl-10 pr-4 py-3 text-sm text-slate-900 placeholder-slate-400 outline-none transition">
+                                </div>
+                                <button type="submit" id="btn-analyze" class="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white font-medium text-sm transition flex items-center justify-center gap-2 shrink-0 disabled:opacity-70">
+                                    <i id="btn-analyze-icon" class="fa-solid fa-magnifying-glass text-xs"></i>
+                                    <span id="btn-analyze-text">Analizar URL</span>
+                                </button>
+                            </div>
+
+                            <!-- Ejemplos Rápidos para Demo en Vivo -->
+                            <div class="flex flex-wrap items-center gap-2 pt-1">
+                                <span class="text-xs text-slate-400 font-medium">Pruebas rápidas:</span>
+                                <button type="button" onclick="fillExample('http://banco-pichincha-bloqueo-urgente.xyz/login')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
+                                    Phishing Bancario
+                                </button>
+                                <button type="button" onclick="fillExample('https://bit.ly/bono-gobierno-ec-2026')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
+                                    Acortador Sospechoso
+                                </button>
+                                <button type="button" onclick="fillExample('https://www.gob.ec')" class="text-xs px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition">
+                                    Sitio Oficial Seguro
+                                </button>
+                            </div>
+                        </form>
+
+                        <!-- Resultado del Análisis (Semaforización Visual) -->
+                        <div id="result-container" class="hidden mt-6 pt-6 border-t border-slate-100 animate-fade-in">
+                            <div id="result-banner" class="rounded-2xl p-5 border flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left transition-all">
+                                <div id="result-icon-wrap" class="relative w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0">
+                                    <i id="result-icon" class="fa-solid fa-shield-check"></i>
+                                </div>
+                                <div class="flex-1">
+                                    <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1">
+                                        <span id="result-badge" class="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full"></span>
+                                        <span id="result-time" class="text-xs font-mono text-slate-500"></span>
+                                    </div>
+                                    <h3 id="result-title" class="text-base font-bold text-slate-900"></h3>
+                                    <p id="result-desc" class="text-sm text-slate-600 mt-0.5"></p>
+                                </div>
+                                <div class="text-center shrink-0 bg-white rounded-xl px-4 py-2 border border-slate-200">
+                                    <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Riesgo</p>
+                                    <p id="result-score" class="text-xl font-bold"></p>
+                                </div>
+                            </div>
+
+                            <!-- Desglose Técnico del Motor -->
+                            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mt-4" id="result-checks"></div>
+                        </div>
+                    </div>
+
+                    <!-- Módulo de Reporte Comunitario Multi-Canal -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
+                        <h3 class="text-base font-bold text-slate-900 flex items-center gap-2 mb-1">
+                            <i class="fa-regular fa-paper-plane text-slate-500 text-sm"></i> Reportar Enlace a la Comunidad
+                        </h3>
+                        <p class="text-xs text-slate-500 mb-4">Envía un caso sospechoso directamente al panel de moderación para alertar a otros usuarios.</p>
+                        
+                        <form id="report-form" onsubmit="handleReportSubmit(event)" class="space-y-4">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">URL Sospechosa</label>
+                                    <input type="text" id="report-url" required placeholder="https://..." class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none transition">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">Canal de Origen</label>
+                                    <select id="report-channel" class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none transition">
+                                        <option value="WhatsApp">WhatsApp</option>
+                                        <option value="SMS (Smishing)">SMS (Smishing)</option>
+                                        <option value="Correo Electrónico">Correo Electrónico</option>
+                                        <option value="Redes Sociales">Redes Sociales</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">Contexto del Mensaje</label>
+                                <textarea id="report-context" rows="2" required placeholder="Ej: Estimado cliente, su cuenta ha sido bloqueada..." class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none resize-none transition"></textarea>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">Captura de pantalla (opcional)</label>
+                                <div class="flex items-center gap-3">
+                                    <input type="file" id="report-screenshot" accept="image/*" onchange="previewScreenshot(event)"
+                                        class="block w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-200 file:text-xs file:font-medium file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 transition">
+                                    <button type="button" id="btn-clear-shot" onclick="clearScreenshot()" class="hidden text-xs text-slate-500 hover:text-red-600 px-2 py-1 rounded-lg border border-slate-200 transition shrink-0">Quitar</button>
+                                </div>
+                                <img id="screenshot-preview" src="" alt="Vista previa" class="hidden mt-2.5 max-h-36 rounded-xl border border-slate-200 object-contain bg-slate-50 p-1">
+                            </div>
+                            <button type="submit" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm transition flex items-center justify-center gap-2">
+                                <i class="fa-solid fa-plus text-xs"></i> Enviar Reporte
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Columna Derecha: Simulador de Extensión + Alertas Recientes -->
+                <div class="lg:col-span-5 space-y-6">
+                    <!-- Simulador Visual de Extensión de Navegador -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+                        <div class="flex items-center justify-between mb-3">
+                            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                                <i class="fa-brands fa-chrome"></i> Vista Previa: Extensión Manifest V3
+                            </span>
+                            <span class="text-[10px] bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full">Sincronizado</span>
+                        </div>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
+                            <div class="bg-slate-100 px-3 py-2 flex items-center gap-2 border-b border-slate-200">
+                                <div class="flex gap-1.5">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+                                    <span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+                                    <span class="w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+                                </div>
+                                <div id="ext-url-bar" class="flex-1 bg-white border border-slate-200 text-[11px] font-mono text-slate-600 px-2.5 py-1 rounded truncate">
+                                    https://www.gob.ec
+                                </div>
+                                <div id="ext-dot" class="w-3 h-3 rounded-full bg-emerald-500 transition-colors"></div>
+                            </div>
+                            <div class="p-4 text-center bg-white">
+                                <div id="ext-status-icon" class="w-11 h-11 mx-auto rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg mb-2 transition-colors">
+                                    <i class="fa-solid fa-shield-check"></i>
+                                </div>
+                                <h4 id="ext-status-title" class="font-semibold text-sm text-slate-900">Sitio Verificado y Seguro</h4>
+                                <p id="ext-status-sub" class="text-xs text-slate-500 mt-1">Sin reportes de phishing en la red AlertaSafe EC.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Alertas Comunitarias Recientes -->
+                    <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+                        <div class="flex items-center justify-between mb-4">
+                            <h3 class="font-semibold text-sm text-slate-900 flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full bg-slate-400"></span> Alertas Recientes
+                            </h3>
+                            <span class="text-[11px] text-slate-400">Actualizado en vivo</span>
+                        </div>
+                        <div id="community-feed" class="space-y-2.5 max-h-[340px] overflow-y-auto pr-1"></div>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- PESTAÑA 2: PANEL DE MODERACIÓN Y CLASIFICACIÓN DE AMENAZAS     -->
+        <!-- ============================================================== -->
+        <section id="tab-moderation" class="hidden space-y-6 animate-fade-in">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900">Panel de Moderación</h2>
+                        <p class="text-sm text-slate-500 mt-0.5">Clasifica los reportes comunitarios para actualizar la lista negra global.</p>
+                    </div>
+                    <div id="role-warning" class="text-xs bg-slate-100 border border-slate-200 text-slate-600 px-3 py-2 rounded-xl flex items-center gap-2">
+                        <i class="fa-solid fa-lock text-slate-400"></i> Rol actual: <strong id="mod-role-label" class="text-slate-900">Usuario Reportador</strong>
+                    </div>
+                </div>
+
+                <!-- Buscador dinámico para Moderación -->
+                <div class="mb-4 relative max-w-sm">
+                    <i class="fa-solid fa-search absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                    <input type="text" id="mod-search" oninput="renderModerationTable()" placeholder="Filtrar por URL, canal o estado..."
+                        class="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-900 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-900 outline-none transition">
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                                <th class="pb-3 pr-4 font-semibold">URL / Canal</th>
+                                <th class="pb-3 px-4 font-semibold">Contexto</th>
+                                <th class="pb-3 px-4 font-semibold">Riesgo</th>
+                                <th class="pb-3 px-4 font-semibold">Estado</th>
+                                <th class="pb-3 pl-4 text-right font-semibold">Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody id="moderation-table-body" class="divide-y divide-slate-100 text-sm"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============================================================== -->
+        <!-- PESTAÑA 3: BITÁCORA Y LOGS DE AUDITORÍA INMUTABLES             -->
+        <!-- ============================================================== -->
+        <section id="tab-audit" class="hidden space-y-6 animate-fade-in">
+            <div class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900">Bitácora Inmutable de Auditoría</h2>
+                        <p class="text-sm text-slate-500 mt-0.5">Registro con encadenamiento criptográfico SHA-256 (sin edición ni eliminación).</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button onclick="verifyAuditIntegrity()" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition flex items-center gap-2">
+                            <i class="fa-solid fa-check-double"></i> Verificar Integridad
+                        </button>
+                        <button onclick="exportAuditCSV()" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium transition flex items-center gap-2">
+                            <i class="fa-solid fa-download"></i> Exportar CSV
+                        </button>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                                <th class="pb-3 pr-3 font-semibold">ID / Fecha-Hora</th>
+                                <th class="pb-3 px-3 font-semibold">IP Origen</th>
+                                <th class="pb-3 px-3 font-semibold">Usuario / Rol</th>
+                                <th class="pb-3 px-3 font-semibold">Acción</th>
+                                <th class="pb-3 pl-3 font-semibold">Hash (SHA-256)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="audit-table-body" class="divide-y divide-slate-100 text-xs font-mono"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-slate-200 py-5 text-center text-xs text-slate-400 bg-white">
+        AlertaSafe EC &copy; 2026 &mdash; Diseño Minimalista | Seguridad Informática
+    </footer>
+
+    <!-- ============================================================== -->
+    <!-- LÓGICA DE LA APLICACIÓN (MOTOR HEURÍSTICO, MODERACIÓN Y LOGS)  -->
+    <!-- ============================================================== -->
+    <script>
+        // Notificación Toast minimalista (Sin alert())
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const colors = {
+                success: 'bg-white border-emerald-200 text-slate-800',
+                error: 'bg-white border-red-200 text-slate-800',
+                warning: 'bg-white border-amber-200 text-slate-800',
+                info: 'bg-white border-slate-200 text-slate-800'
+            };
+            const icons = {
+                success: 'fa-circle-check text-emerald-600',
+                error: 'fa-circle-exclamation text-red-600',
+                warning: 'fa-triangle-exclamation text-amber-600',
+                info: 'fa-circle-info text-slate-600'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border shadow-lg transition-all duration-300 translate-y-2 opacity-0 ${colors[type]}`;
+            toast.innerHTML = `<i class="fa-solid ${icons[type]} mt-0.5"></i><div class="text-xs font-medium leading-relaxed">${message}</div>`;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        // Cambio de Pestañas con animación fluida
+        function switchTab(tabName) {
+            ['scanner', 'moderation', 'audit'].forEach(t => {
+                const section = document.getElementById(`tab-${t}`);
+                section.classList.add('hidden');
+                const navBtn = document.getElementById(`nav-${t}`);
+                const mobBtn = document.getElementById(`mob-${t}`);
+                if (navBtn) {
+                    navBtn.classList.remove('bg-white', 'text-slate-900', 'shadow-xs');
+                    navBtn.classList.add('text-slate-500');
+                }
+                if (mobBtn) {
+                    mobBtn.classList.remove('bg-slate-900', 'text-white');
+                    mobBtn.classList.add('text-slate-500');
+                }
+            });
+
+            const activeSection = document.getElementById(`tab-${tabName}`);
+            activeSection.classList.remove('hidden');
+            activeSection.classList.remove('animate-fade-in');
+            void activeSection.offsetWidth; // Reiniciar animación CSS
+            activeSection.classList.add('animate-fade-in');
+
+            document.getElementById(`nav-${tabName}`).classList.add('bg-white', 'text-slate-900', 'shadow-xs');
+            document.getElementById(`nav-${tabName}`).classList.remove('text-slate-500');
+            document.getElementById(`mob-${tabName}`).classList.add('bg-slate-900', 'text-white');
+            document.getElementById(`mob-${tabName}`).classList.remove('text-slate-500');
+        }
+
+        // Rellenar ejemplo rápido en el analizador
+        function fillExample(url) {
+            document.getElementById('url-input').value = url;
+        }
+
+        // Estado global inicial de la aplicación
+        let currentRole = 'Usuario Reportador';
+        let pendingRole = null;
+        let blockedCount = 142;
+        let knownBlacklist = [
+            'banco-pichincha-bloqueo-urgente.xyz',
+            'bono-solidario-ec.xyz',
+            'premio-supermaxi-2026.top'
+        ];
+        let reports = [
+            {
+                id: 'REP-104',
+                url: 'http://banco-pichincha-bloqueo-urgente.xyz/login',
+                channel: 'SMS (Smishing)',
+                context: 'Su cuenta ha sido bloqueada temporalmente. Ingrese aquí para desbloquear.',
+                riskScore: 92,
+                status: 'Phishing Confirmado'
+            },
+            {
+                id: 'REP-105',
+                url: 'https://bit.ly/bono-gobierno-ec-2026',
+                channel: 'WhatsApp',
+                context: 'Reclame su bono solidario de $150 antes de las 24h.',
+                riskScore: 68,
+                status: 'En Revisión'
+            },
+            {
+                id: 'REP-106',
+                url: 'http://premio-supermaxi-2026.top/canje',
+                channel: 'WhatsApp',
+                context: '¡Felicidades! Ganaste una orden de compra de $200.',
+                riskScore: 85,
+                status: 'En Revisión'
+            }
+        ];
+
+        // Bitácora Inmutable (Hash Chain)
+        let auditLogs = [];
+
+        // Función auxiliar para generar hash SHA-256 (Web Crypto API)
+        async function sha256(message) {
+            const msgBuffer = new TextEncoder().encode(message);
+            const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+
+        // Registrar un evento en la bitácora encadenada
+        async function addAuditLog(action, detail) {
+            const now = new Date().toLocaleString('es-EC', { hour12: false });
+            const id = `LOG-${String(auditLogs.length + 1).padStart(4, '0')}`;
+            const ip = `186.47.${Math.floor(Math.random() * 200) + 10}.${Math.floor(Math.random() * 200) + 10}`;
+            const prevHash = auditLogs.length > 0 ? auditLogs[auditLogs.length - 1].hash : '0000000000000000';
+            const payload = `${id}|${now}|${ip}|${currentRole}|${action}|${detail}|${prevHash}`;
+            const hash = await sha256(payload);
+
+            auditLogs.push({ id, timestamp: now, ip, role: currentRole, action, detail, prevHash, hash });
+            renderAuditLogs();
+            updateStats();
+        }
+
+        // Inicialización
+        window.onload = async function () {
+            await addAuditLog('INICIO_SISTEMA', 'Carga de lista negra local y motor heurístico v2.1');
+            await addAuditLog('CLASIFICACION_AUTO', 'REP-104 marcado como Phishing Confirmado (Score 92)');
+            await addAuditLog('REPORTE_RECIBIDO', 'REP-105 enviado vía WhatsApp');
+            renderModerationTable();
+            renderCommunityFeed();
+            updateStats();
+        };
+
+        // Notificación Toast (Sin alert())
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const colors = {
+                success: 'bg-emerald-900/90 border-emerald-500/40 text-emerald-100',
+                error: 'bg-red-900/90 border-red-500/40 text-red-100',
+                warning: 'bg-amber-900/90 border-amber-500/40 text-amber-100',
+                info: 'bg-slate-800/95 border-blue-500/40 text-slate-100'
+            };
+            const icons = {
+                success: 'fa-circle-check text-emerald-400',
+                error: 'fa-circle-exclamation text-red-400',
+                warning: 'fa-triangle-exclamation text-amber-400',
+                info: 'fa-circle-info text-blue-400'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border backdrop-blur-md shadow-2xl transition-all duration-300 translate-y-2 opacity-0 ${colors[type]}`;
+            toast.innerHTML = `<i class="fa-solid ${icons[type]} mt-0.5"></i><div class="text-xs font-medium leading-relaxed">${message}</div>`;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3800);
+        }
+
+        // Cambio de Pestañas
+        function switchTab(tabName) {
+            ['scanner', 'moderation', 'audit'].forEach(t => {
+                document.getElementById(`tab-${t}`).classList.add('hidden');
+                const navBtn = document.getElementById(`nav-${t}`);
+                const mobBtn = document.getElementById(`mob-${t}`);
+                if (navBtn) {
+                    navBtn.classList.remove('bg-slate-800', 'text-white');
+                    navBtn.classList.add('text-slate-400');
+                }
+                if (mobBtn) {
+                    mobBtn.classList.remove('bg-slate-800', 'text-white');
+                    mobBtn.classList.add('text-slate-400');
+                }
+            });
+
+            document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+            document.getElementById(`nav-${tabName}`).classList.add('bg-slate-800', 'text-white');
+            document.getElementById(`nav-${tabName}`).classList.remove('text-slate-400');
+            document.getElementById(`mob-${tabName}`).classList.add('bg-slate-800', 'text-white');
+            document.getElementById(`mob-${tabName}`).classList.remove('text-slate-400');
+        }
+
+        // Gestión de Roles con 2FA
+        function handleRoleChange(newRole) {
+            if (newRole === 'Usuario Reportador') {
+                currentRole = newRole;
+                document.getElementById('mod-role-label').textContent = currentRole;
+                showToast('Sesión cambiada a Usuario Reportador.', 'info');
+                return;
+            }
+            pendingRole = newRole;
+            document.getElementById('modal-2fa-role').textContent = newRole;
+            document.getElementById('modal-2fa').classList.remove('hidden');
+            document.getElementById('modal-2fa').classList.add('flex');
+        }
+
+        function close2FAModal() {
+            document.getElementById('modal-2fa').classList.add('hidden');
+            document.getElementById('modal-2fa').classList.remove('flex');
+            document.getElementById('role-selector').value = currentRole;
+            pendingRole = null;
+        }
+
+        async function verify2FA() {
+            const code = document.getElementById('input-2fa-code').value.trim();
+            if (code === '482910') {
+                currentRole = pendingRole;
+                document.getElementById('mod-role-label').textContent = currentRole;
+                document.getElementById('modal-2fa').classList.add('hidden');
+                document.getElementById('modal-2fa').classList.remove('flex');
+                await addAuditLog('LOGIN_2FA_EXITOSO', `Autenticación TOTP válida para rol ${currentRole}`);
+                showToast(`Acceso concedido como <strong>${currentRole}</strong> (2FA verificado).`, 'success');
+                renderModerationTable();
+            } else {
+                showToast('Código 2FA inválido. Intenta con 482910 para la demo.', 'error');
+            }
+        }
+
+        // Modal de Login / Registro
+        let authMode = 'login';
+        function openAuthModal() {
+            const modal = document.getElementById('modal-auth');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+        function closeAuthModal() {
+            const modal = document.getElementById('modal-auth');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+        function switchAuthMode(mode) {
+            authMode = mode;
+            const isReg = mode === 'register';
+            document.getElementById('auth-name-wrap').classList.toggle('hidden', !isReg);
+            document.getElementById('auth-submit-btn').textContent = isReg ? 'Crear Cuenta' : 'Ingresar al Sistema';
+            document.getElementById('auth-tab-login').className = isReg ? 'flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 transition' : 'flex-1 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-xs transition';
+            document.getElementById('auth-tab-register').className = isReg ? 'flex-1 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-xs transition' : 'flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 transition';
+        }
+        function fillCreds(email, pass) {
+            document.getElementById('auth-email').value = email;
+            document.getElementById('auth-password').value = pass;
+        }
+        async function handleAuthSubmit(e) {
+            e.preventDefault();
+            const email = document.getElementById('auth-email').value.trim().toLowerCase();
+            closeAuthModal();
+            if (authMode === 'register') {
+                currentRole = 'Usuario Reportador';
+                document.getElementById('role-selector').value = currentRole;
+                document.getElementById('mod-role-label').textContent = currentRole;
+                await addAuditLog('REGISTRO_USUARIO', `Nueva cuenta creada: ${email}`);
+                showToast(`Cuenta registrada correctamente para <strong>${email}</strong>.`, 'success');
+                return;
+            }
+            if (email === 'admin@alertasafe.ec') {
+                handleRoleChange('Administrador');
+            } else if (email === 'analista@alertasafe.ec') {
+                handleRoleChange('Moderador/Analista');
+            } else {
+                currentRole = 'Usuario Reportador';
+                document.getElementById('role-selector').value = currentRole;
+                document.getElementById('mod-role-label').textContent = currentRole;
+                await addAuditLog('LOGIN_EXITOSO', `Inicio de sesión: ${email}`);
+                showToast(`Sesión iniciada como <strong>${email}</strong>.`, 'success');
+            }
+        }
+
+        // Vista previa de captura de pantalla en el reporte
+        function previewScreenshot(event) {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                const img = document.getElementById('screenshot-preview');
+                img.src = e.target.result;
+                img.classList.remove('hidden');
+                document.getElementById('btn-clear-shot').classList.remove('hidden');
+            };
+            reader.readAsDataURL(file);
+        }
+        function clearScreenshot() {
+            document.getElementById('report-screenshot').value = '';
+            const img = document.getElementById('screenshot-preview');
+            img.src = '';
+            img.classList.add('hidden');
+            document.getElementById('btn-clear-shot').classList.add('hidden');
+        }
+
+        // Motor Heurístico de Análisis (< 2.0s) con feedback visual dinámico
+        async function handleAnalyze(e) {
+            e.preventDefault();
+            const rawUrl = document.getElementById('url-input').value.trim();
+            if (!rawUrl) return;
+
+            const btn = document.getElementById('btn-analyze');
+            const btnIcon = document.getElementById('btn-analyze-icon');
+            const btnText = document.getElementById('btn-analyze-text');
+            btn.disabled = true;
+            btnIcon.className = 'fa-solid fa-spinner fa-spin text-xs';
+            btnText.textContent = 'Escaneando...';
+
+            const startTime = performance.now();
+            const lowerUrl = rawUrl.toLowerCase();
+            let score = 5;
+
+            // 1. Chequeo Lista Negra Local
+            const inBlacklist = knownBlacklist.some(bad => lowerUrl.includes(bad));
+            if (inBlacklist) score += 85;
+
+            // 2. Chequeo de SSL/TLS
+            const hasSSL = lowerUrl.startsWith('https://');
+            if (!hasSSL) score += 20;
+
+            // 3. Detección de Acortadores
+            const shorteners = ['bit.ly', 'tinyurl.com', 'is.gd', 't.co', 'cutt.ly'];
+            const isShortener = shorteners.some(s => lowerUrl.includes(s));
+            if (isShortener) score += 30;
+
+            // 4. Palabras Clave Locales (LATAM / Ecuador)
+            const keywords = ['bono', 'bloqueo', 'urgente', 'banco', 'pichincha', 'guayaquil', 'premio', 'supermaxi', 'subsidio', 'multa', 'login'];
+            const matchedKeywords = keywords.filter(k => lowerUrl.includes(k));
+            if (matchedKeywords.length > 0 && !lowerUrl.includes('.gob.ec')) {
+                score += Math.min(40, matchedKeywords.length * 15);
+            }
+
+            // 5. TLDs de riesgo / Dominio recién creado (simulado)
+            const riskyTlds = ['.xyz', '.top', '.click', '.info', '.online'];
+            const isRiskyTld = riskyTlds.some(t => lowerUrl.includes(t));
+            const domainAgeText = (isRiskyTld || inBlacklist) ? '4 días (Nuevo)' : '8 años';
+            // Simular latencia de red real (< 300ms)
+            await new Promise(r => setTimeout(r, 220 + Math.random() * 140));
+            const elapsed = Math.round(performance.now() - startTime);
+
+            btn.disabled = false;
+            btnIcon.className = 'fa-solid fa-magnifying-glass text-xs';
+            btnText.textContent = 'Analizar URL';
+
+            document.getElementById('stat-latency').innerHTML = `${elapsed} <span class="text-xs font-normal text-slate-400">ms</span>`;
+            displayAnalysisResult(rawUrl, score, elapsed, { hasSSL, isShortener, domainAgeText, inBlacklist });
+            updateExtensionSimulator(rawUrl, score);
+
+            await addAuditLog('ANALISIS_URL', `URL analizada (${score} pts, ${elapsed}ms): ${rawUrl}`);
+        }
+
+        function displayAnalysisResult(url, score, elapsed, details) {
+            const container = document.getElementById('result-container');
+            const banner = document.getElementById('result-banner');
+            const iconWrap = document.getElementById('result-icon-wrap');
+            const icon = document.getElementById('result-icon');
+            const badge = document.getElementById('result-badge');
+            const title = document.getElementById('result-title');
+            const desc = document.getElementById('result-desc');
+            const scoreEl = document.getElementById('result-score');
+            const timeEl = document.getElementById('result-time');
+
+            container.classList.remove('hidden');
+            timeEl.textContent = `${elapsed} ms`;
+            scoreEl.textContent = `${score}/100`;
+
+            if (score >= 70) {
+                banner.className = 'rounded-2xl p-5 border border-red-200 bg-red-50/70 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left';
+                iconWrap.className = 'relative w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0 bg-red-100 text-red-600 pulse-active';
+                icon.className = 'fa-solid fa-skull-crossbones';
+                badge.className = 'text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-red-600 text-white';
+                badge.textContent = 'Rojo: Phishing';
+                title.textContent = '¡PELIGRO! No abras este enlace.';
+                desc.textContent = 'Este sitio intenta robar tus datos bancarios o personales.';
+                scoreEl.className = 'text-xl font-bold text-red-600';
+            } else if (score >= 30) {
+                banner.className = 'rounded-2xl p-5 border border-amber-200 bg-amber-50/70 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left';
+                iconWrap.className = 'relative w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0 bg-amber-100 text-amber-600';
+                icon.className = 'fa-solid fa-triangle-exclamation';
+                badge.className = 'text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500 text-white';
+                badge.textContent = 'Amarillo: Sospechoso';
+                title.textContent = 'PRECAUCIÓN. Enlace en revisión.';
+                desc.textContent = 'Usa acortadores, dominio reciente o patrones de estafa.';
+                scoreEl.className = 'text-xl font-bold text-amber-600';
+            } else {
+                banner.className = 'rounded-2xl p-5 border border-emerald-200 bg-emerald-50/70 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left';
+                iconWrap.className = 'relative w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0 bg-emerald-100 text-emerald-600';
+                icon.className = 'fa-solid fa-shield-check';
+                badge.className = 'text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-600 text-white';
+                badge.textContent = 'Verde: Seguro';
+                title.textContent = 'Enlace aparentemente seguro.';
+                desc.textContent = 'No presenta reportes de phishing ni patrones maliciosos.';
+                scoreEl.className = 'text-xl font-bold text-emerald-600';
+            }
+
+            // Desglose técnico
+            document.getElementById('result-checks').innerHTML = `
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                    <p class="text-[10px] text-slate-400">SSL / TLS</p>
+                    <p class="text-xs font-semibold mt-0.5 ${details.hasSSL ? 'text-emerald-700' : 'text-red-600'}">${details.hasSSL ? 'Válido' : 'Inválido'}</p>
+                </div>
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                    <p class="text-[10px] text-slate-400">Edad Dominio</p>
+                    <p class="text-xs font-semibold mt-0.5 ${details.domainAgeText.includes('días') ? 'text-amber-700' : 'text-slate-700'}">${details.domainAgeText}</p>
+                </div>
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                    <p class="text-[10px] text-slate-400">Acortador</p>
+                    <p class="text-xs font-semibold mt-0.5 ${details.isShortener ? 'text-amber-700' : 'text-slate-700'}">${details.isShortener ? 'Detectado' : 'Directo'}</p>
+                </div>
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                    <p class="text-[10px] text-slate-400">Lista Negra</p>
+                    <p class="text-xs font-semibold mt-0.5 ${details.inBlacklist ? 'text-red-600' : 'text-emerald-700'}">${details.inBlacklist ? 'Coincidencia' : 'Limpio'}</p>
+                </div>
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
+                    <p class="text-[10px] text-slate-400">Firmas HTML</p>
+                    <p class="text-xs font-semibold mt-0.5 ${details.inBlacklist ? 'text-red-600' : (details.isShortener ? 'text-amber-700' : 'text-emerald-700')}">${details.inBlacklist ? 'Clon Detectado' : (details.isShortener ? 'Redirección' : 'Original')}</p>
+                </div>
+            `;
+        }
+
+        function updateExtensionSimulator(url, score) {
+            document.getElementById('ext-url-bar').textContent = url;
+            const dot = document.getElementById('ext-dot');
+            const iconWrap = document.getElementById('ext-status-icon');
+            const title = document.getElementById('ext-status-title');
+            const sub = document.getElementById('ext-status-sub');
+
+            if (score >= 70) {
+                dot.className = 'w-3 h-3 rounded-full bg-red-500 transition-colors';
+                iconWrap.className = 'w-11 h-11 mx-auto rounded-full bg-red-50 text-red-600 flex items-center justify-center text-lg mb-2 transition-colors';
+                iconWrap.innerHTML = '<i class="fa-solid fa-ban"></i>';
+                title.textContent = '¡Acceso Bloqueado!';
+                sub.textContent = 'Phishing confirmado por AlertaSafe EC.';
+            } else if (score >= 30) {
+                dot.className = 'w-3 h-3 rounded-full bg-amber-500 transition-colors';
+                iconWrap.className = 'w-11 h-11 mx-auto rounded-full bg-amber-50 text-amber-600 flex items-center justify-center text-lg mb-2 transition-colors';
+                iconWrap.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i>';
+                title.textContent = 'Navegue con Precaución';
+                sub.textContent = 'Sitio bajo revisión por nuestros analistas.';
+            } else {
+                dot.className = 'w-3 h-3 rounded-full bg-emerald-500 transition-colors';
+                iconWrap.className = 'w-11 h-11 mx-auto rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg mb-2 transition-colors';
+                iconWrap.innerHTML = '<i class="fa-solid fa-shield-check"></i>';
+                title.textContent = 'Sitio Verificado y Seguro';
+                sub.textContent = 'Sin reportes de phishing en la red.';
+            }
+        }
+
+        // Envío de Nuevo Reporte Comunitario
+        async function handleReportSubmit(e) {
+            e.preventDefault();
+            const url = document.getElementById('report-url').value.trim();
+            const channel = document.getElementById('report-channel').value;
+            const context = document.getElementById('report-context').value.trim();
+
+            const newId = `REP-${104 + reports.length}`;
+            reports.unshift({
+                id: newId,
+                url,
+                channel,
+                context,
+                riskScore: 55 + Math.floor(Math.random() * 20),
+                status: 'En Revisión'
+            });
+
+            document.getElementById('report-form').reset();
+            renderModerationTable();
+            renderCommunityFeed();
+            updateStats();
+            await addAuditLog('REPORTE_COMUNITARIO', `Nuevo reporte ${newId} vía ${channel}: ${url}`);
+            showToast(`Reporte <strong>${newId}</strong> enviado exitosamente al panel de moderación.`, 'success');
+        }
+
+        // Renderizar Feed Comunitario
+        function renderCommunityFeed() {
+            const container = document.getElementById('community-feed');
+            container.innerHTML = reports.slice(0, 5).map(r => {
+                const isBad = r.status === 'Phishing Confirmado';
+                const badgeClass = isBad
+                    ? 'bg-red-50 text-red-700 border-red-200'
+                    : (r.status === 'Sitio Seguro' || r.status === 'Falso Positivo')
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200';
+
+                return `
+                    <div class="bg-slate-50 border border-slate-200/80 hover:border-slate-300 rounded-xl p-3 transition">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span class="text-[10px] font-mono text-slate-400">${r.id} &bull; ${r.channel}</span>
+                            <span class="text-[10px] font-medium px-2 py-0.5 rounded-full border ${badgeClass}">${r.status}</span>
+                        </div>
+                        <p class="text-xs font-mono text-slate-800 truncate">${r.url}</p>
+                        <p class="text-[11px] text-slate-500 mt-1 line-clamp-1">"${r.context}"</p>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // Renderizar Tabla de Moderación con filtro dinámico
+        function renderModerationTable() {
+            const tbody = document.getElementById('moderation-table-body');
+            const canModerate = currentRole !== 'Usuario Reportador';
+            const query = (document.getElementById('mod-search')?.value || '').toLowerCase().trim();
+
+            const filtered = reports.filter(r =>
+                r.url.toLowerCase().includes(query) ||
+                r.channel.toLowerCase().includes(query) ||
+                r.status.toLowerCase().includes(query) ||
+                r.id.toLowerCase().includes(query)
+            );
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-xs text-slate-400">No se encontraron reportes que coincidan con "${query}".</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = filtered.map(r => {
+                let statusBadge = '';
+                if (r.status === 'Phishing Confirmado') {
+                    statusBadge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-medium bg-red-50 text-red-700 border border-red-200">Phishing Confirmado</span>`;
+                } else if (r.status === 'Sitio Seguro' || r.status === 'Falso Positivo') {
+                    statusBadge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">${r.status}</span>`;
+                } else {
+                    statusBadge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">En Revisión</span>`;
+                }
+
+                return `
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="py-3.5 pr-4">
+                            <p class="font-mono text-xs text-slate-900 max-w-[220px] truncate">${r.url}</p>
+                            <span class="text-[11px] text-slate-400">${r.id} &bull; ${r.channel}</span>
+                        </td>
+                        <td class="py-3.5 px-4 text-xs text-slate-600 max-w-[240px]">${r.context}</td>
+                        <td class="py-3.5 px-4">
+                            <span class="font-mono text-xs font-semibold ${r.riskScore >= 70 ? 'text-red-600' : 'text-amber-600'}">${r.riskScore} pts</span>
+                        </td>
+                        <td class="py-3.5 px-4 whitespace-nowrap">${statusBadge}</td>
+                        <td class="py-3.5 pl-4 text-right whitespace-nowrap">
+                            ${canModerate ? `
+                                <div class="inline-flex gap-1.5">
+                                    <button onclick="classifyReport('${r.id}', 'Phishing Confirmado')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-red-600 text-white text-xs font-medium transition">
+                                        Phishing
+                                    </button>
+                                    <button onclick="classifyReport('${r.id}', 'Sitio Seguro')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-600 text-slate-700 hover:text-white border border-slate-200 text-xs font-medium transition">
+                                        Seguro
+                                    </button>
+                                    <button onclick="classifyReport('${r.id}', 'Falso Positivo')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-medium transition">
+                                        Falso +
+                                    </button>
+                                </div>
+                            ` : `<span class="text-[11px] text-slate-400 italic">Requiere rol Analista</span>`}
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // Clasificar reporte (Solo Analista/Admin)
+        async function classifyReport(id, newStatus) {
+            const report = reports.find(r => r.id === id);
+            if (!report) return;
+
+            report.status = newStatus;
+            if (newStatus === 'Phishing Confirmado') {
+                try {
+                    const host = new URL(report.url).hostname;
+                    if (!knownBlacklist.includes(host)) knownBlacklist.push(host);
+                } catch {
+                    if (!knownBlacklist.includes(report.url)) knownBlacklist.push(report.url);
+                }
+                blockedCount++;
+                showToast(`<strong>${id}</strong> confirmado como Phishing. Lista negra global actualizada en tiempo real.`, 'error');
+            } else {
+                showToast(`<strong>${id}</strong> clasificado como ${newStatus}.`, 'success');
+            }
+
+            renderModerationTable();
+            renderCommunityFeed();
+            updateStats();
+            await addAuditLog('CLASIFICACION_ANALISTA', `${id} cambiado a '${newStatus}' (${report.url})`);
+        }
+
+        // Renderizar Bitácora Inmutable
+        function renderAuditLogs() {
+            const tbody = document.getElementById('audit-table-body');
+            tbody.innerHTML = [...auditLogs].reverse().map(log => `
+                <tr class="hover:bg-slate-50 transition">
+                    <td class="py-3 pr-3 whitespace-nowrap">
+                        <span class="text-slate-900 font-semibold">${log.id}</span><br>
+                        <span class="text-slate-400 text-[10px]">${log.timestamp}</span>
+                    </td>
+                    <td class="py-3 px-3 text-slate-600 whitespace-nowrap">${log.ip}</td>
+                    <td class="py-3 px-3 text-slate-700 whitespace-nowrap">${log.role}</td>
+                    <td class="py-3 px-3">
+                        <span class="text-slate-900 font-semibold">${log.action}</span><br>
+                        <span class="text-slate-500 text-[10px] font-sans">${log.detail}</span>
+                    </td>
+                    <td class="py-3 pl-3">
+                        <span class="text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded inline-block max-w-[180px] truncate" title="${log.hash}">
+                            ${log.hash}
+                        </span>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        // Verificar Integridad de la cadena SHA-256
+        async function verifyAuditIntegrity() {
+            let valid = true;
+            for (let i = 0; i < auditLogs.length; i++) {
+                const log = auditLogs[i];
+                const expectedPrev = i > 0 ? auditLogs[i - 1].hash : '0000000000000000';
+                const payload = `${log.id}|${log.timestamp}|${log.ip}|${log.role}|${log.action}|${log.detail}|${expectedPrev}`;
+                const recalculated = await sha256(payload);
+                if (recalculated !== log.hash) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid) {
+                showToast(`Integridad <strong>100% VERIFICADA</strong>: Los ${auditLogs.length} registros SHA-256 son inalterables.`, 'success');
+            } else {
+                showToast('¡ALERTA DE SEGURIDAD! Se detectó alteración en la cadena de logs.', 'error');
+            }
+        }
+
+        // Exportar CSV
+        function exportAuditCSV() {
+            const headers = ['ID', 'Fecha_Hora', 'IP', 'Rol', 'Accion', 'Detalle', 'Hash_SHA256'];
+            const rows = auditLogs.map(l => [l.id, `"${l.timestamp}"`, l.ip, `"${l.role}"`, l.action, `"${l.detail}"`, l.hash]);
+            const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'bitacora_auditoria_alertasafe.csv';
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('Bitácora exportada en formato CSV.', 'info');
+        }
+
+        function updateStats() {
+            const pending = reports.filter(r => r.status === 'En Revisión').length;
+            document.getElementById('stat-blocked').textContent = blockedCount;
+            document.getElementById('stat-pending').textContent = pending;
+            document.getElementById('badge-pending').textContent = pending;
+            document.getElementById('badge-pending-mob').textContent = pending;
+            document.getElementById('stat-logs').textContent = auditLogs.length;
+        }
+    </script>
+</body>
+</html>
