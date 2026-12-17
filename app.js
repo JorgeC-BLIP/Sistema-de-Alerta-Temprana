@@ -1,13 +1,17 @@
 /**
  * AlertaSafe EC — Sistema de Alerta Temprana de Phishing Localizado
- * Módulos:
- *  1. Utilidades de Seguridad (Sanitización XSS, SHA-256 con fallback, Parsing URL)
- *  2. Autenticación, Control de Roles (RBAC) y 2FA (TOTP)
- *  3. Motor Heurístico de Análisis de URLs (< 2.0s)
- *  4. Simulador Interactivo de Extensión Manifest V3 y Notificaciones Toast
- *  5. Módulo de Reporte Multi-Canal con Carga de Capturas
- *  6. Panel de Moderación en Tiempo Real y Lista Negra Global
- *  7. Bitácora Inmutable con Encadenamiento Criptográfico SHA-256 y Exportación CSV
+ * Arquitectura Modular:
+ *  1. Utilidades de Seguridad y Criptografía (XSS, SHA-256, Parsing URL)
+ *  2. Gestión de Tema Claro / Oscuro (CSS Variables + localStorage + prefers-color-scheme)
+ *  3. Estado Global de la Aplicación
+ *  4. Navegación, Notificaciones Toast y Modales
+ *  5. Autenticación, Roles (RBAC) y 2FA (TOTP)
+ *  6. Motor Heurístico de Análisis de URLs (< 2.0s)
+ *  7. Simulador Interactivo de Extensión Manifest V3
+ *  8. Módulo de Reporte Multi-Canal con Carga de Capturas
+ *  9. Panel de Moderación y Lista Negra Global
+ * 10. Bitácora Inmutable SHA-256 y Exportación CSV
+ * 11. Inicialización y Eventos
  */
 
 'use strict';
@@ -17,7 +21,7 @@
 // ============================================================================
 
 /**
- * Escapa caracteres HTML peligrosos para prevenir XSS al renderizar entradas de usuario.
+ * Escapa caracteres HTML para prevenir XSS al renderizar entradas de usuario.
  * @param {string} value
  * @returns {string}
  */
@@ -31,7 +35,7 @@ function escapeHTML(value) {
 }
 
 /**
- * Implementación pura en JS de SHA-256 como respaldo para entornos sin crypto.subtle (ej. file:// estricto).
+ * Implementación pura en JS de SHA-256 como respaldo en contextos sin crypto.subtle.
  * @param {string} ascii
  * @returns {string}
  */
@@ -108,7 +112,7 @@ function sha256Fallback(ascii) {
 }
 
 /**
- * Calcula el digest SHA-256 usando Web Crypto API o el respaldo determinístico en UTF-8.
+ * Calcula el digest SHA-256 usando Web Crypto API o el respaldo determinístico.
  * @param {string} message
  * @returns {Promise<string>}
  */
@@ -127,11 +131,6 @@ async function sha256(message) {
     return sha256Fallback(utf8);
 }
 
-/**
- * Normaliza una entrada de URL para facilitar su análisis estructural.
- * @param {string} rawUrl
- * @returns {URL|null}
- */
 function parseNormalizedUrl(rawUrl) {
     const trimmed = String(rawUrl || '').trim();
     if (!trimmed) return null;
@@ -143,11 +142,6 @@ function parseNormalizedUrl(rawUrl) {
     }
 }
 
-/**
- * Extrae el hostname en minúsculas sin prefijo www.
- * @param {string} rawUrl
- * @returns {string}
- */
 function extractHost(rawUrl) {
     const parsed = parseNormalizedUrl(rawUrl);
     if (parsed && parsed.hostname) {
@@ -157,7 +151,76 @@ function extractHost(rawUrl) {
 }
 
 // ============================================================================
-// 2. ESTADO GLOBAL DE LA APLICACIÓN
+// 2. GESTIÓN DE TEMA (CLARO / OSCURO)
+// ============================================================================
+
+const THEME_STORAGE_KEY = 'alertasafe-theme';
+
+/**
+ * Obtiene el tema preferido desde localStorage o prefers-color-scheme.
+ * @returns {'light'|'dark'}
+ */
+function getPreferredTheme() {
+    try {
+        const stored = localStorage.getItem(THEME_STORAGE_KEY);
+        if (stored === 'dark' || stored === 'light') return stored;
+    } catch {
+        // Ignora errores de acceso a localStorage
+    }
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    return prefersDark ? 'dark' : 'light';
+}
+
+/**
+ * Aplica el tema al documento y sincroniza el botón de alternancia.
+ * @param {'light'|'dark'} theme
+ * @param {boolean} persist
+ */
+function applyTheme(theme, persist = false) {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+        root.setAttribute('data-theme', 'dark');
+    } else {
+        root.removeAttribute('data-theme');
+    }
+
+    if (persist) {
+        try {
+            localStorage.setItem(THEME_STORAGE_KEY, theme);
+        } catch {
+            // Ignora errores si localStorage está bloqueado
+        }
+    }
+
+    const toggleBtn = document.getElementById('btn-theme-toggle');
+    const icon = document.getElementById('theme-icon');
+    const isDark = theme === 'dark';
+
+    if (icon) {
+        icon.className = isDark ? 'fa-solid fa-sun text-xs' : 'fa-solid fa-moon text-xs';
+    }
+    if (toggleBtn) {
+        toggleBtn.setAttribute('aria-pressed', String(isDark));
+        toggleBtn.setAttribute('aria-label', isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro');
+        toggleBtn.setAttribute('title', isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro');
+    }
+}
+
+/**
+ * Alterna entre Tema Claro y Tema Oscuro.
+ */
+function toggleTheme() {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const nextTheme = isDark ? 'light' : 'dark';
+    applyTheme(nextTheme, true);
+    showToast(
+        nextTheme === 'dark' ? 'Tema oscuro activado.' : 'Tema claro activado.',
+        'info'
+    );
+}
+
+// ============================================================================
+// 3. ESTADO GLOBAL DE LA APLICACIÓN
 // ============================================================================
 
 const DEMO_TOTP_CODE = '482910';
@@ -254,11 +317,11 @@ const appState = {
 };
 
 // ============================================================================
-// 3. NOTIFICACIONES TOAST Y NAVEGACIÓN DE PESTAÑAS
+// 4. NAVEGACIÓN, NOTIFICACIONES TOAST Y MODALES
 // ============================================================================
 
 /**
- * Muestra una notificación minimalista tipo toast en tiempo real.
+ * Muestra una notificación tipo toast adaptada al tema actual.
  * @param {string} message
  * @param {'info'|'success'|'warning'|'error'} type
  */
@@ -266,40 +329,37 @@ function showToast(message, type = 'info') {
     const container = document.getElementById('toast-container');
     if (!container) return;
 
-    const palette = {
-        success: 'bg-white border-emerald-300 text-slate-800',
-        error: 'bg-white border-red-300 text-slate-800',
-        warning: 'bg-white border-amber-300 text-slate-800',
-        info: 'bg-white border-slate-300 text-slate-800'
+    const variantClass = {
+        success: 'is-safe',
+        error: 'is-danger',
+        warning: 'is-warn',
+        info: 'is-info'
     };
 
     const icons = {
-        success: 'fa-circle-check text-emerald-600',
-        error: 'fa-circle-exclamation text-red-600',
-        warning: 'fa-triangle-exclamation text-amber-600',
-        info: 'fa-circle-info text-slate-600'
+        success: 'fa-circle-check sem-text-safe',
+        error: 'fa-circle-exclamation sem-text-danger',
+        warning: 'fa-triangle-exclamation sem-text-warn',
+        info: 'fa-circle-info text-sub'
     };
 
     const toast = document.createElement('div');
-    toast.className = `pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border shadow-lg transition-all duration-300 translate-y-2 opacity-0 ${palette[type] || palette.info}`;
+    toast.className = `toast-card pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl ${variantClass[type] || 'is-info'}`;
     toast.innerHTML = `
         <i class="fa-solid ${icons[type] || icons.info} mt-0.5 text-sm shrink-0"></i>
-        <div class="text-xs font-medium leading-relaxed text-slate-700">${message}</div>
+        <div class="text-xs font-medium leading-relaxed text-sub">${message}</div>
     `;
     container.appendChild(toast);
 
-    requestAnimationFrame(() => {
-        toast.classList.remove('translate-y-2', 'opacity-0');
-    });
-
     setTimeout(() => {
-        toast.classList.add('opacity-0', 'translate-y-2');
-        setTimeout(() => toast.remove(), 300);
-    }, 3600);
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateX(12px)';
+        setTimeout(() => toast.remove(), 260);
+    }, 3500);
 }
 
 /**
- * Cambia entre las pestañas principales con transición suave.
+ * Cambia entre las pestañas principales con animación suave.
  * @param {'scanner'|'moderation'|'audit'} tabName
  */
 function switchTab(tabName) {
@@ -310,16 +370,10 @@ function switchTab(tabName) {
         if (section) section.classList.add('hidden');
 
         const navBtn = document.getElementById(`nav-${t}`);
-        if (navBtn) {
-            navBtn.classList.remove('bg-white', 'text-slate-900', 'shadow-sm');
-            navBtn.classList.add('text-slate-500');
-        }
+        if (navBtn) navBtn.classList.remove('is-active');
 
         const mobBtn = document.getElementById(`mob-${t}`);
-        if (mobBtn) {
-            mobBtn.classList.remove('bg-slate-900', 'text-white');
-            mobBtn.classList.add('text-slate-500');
-        }
+        if (mobBtn) mobBtn.classList.remove('is-active');
     });
 
     const activeSection = document.getElementById(`tab-${tabName}`);
@@ -330,20 +384,14 @@ function switchTab(tabName) {
     }
 
     const activeNav = document.getElementById(`nav-${tabName}`);
-    if (activeNav) {
-        activeNav.classList.add('bg-white', 'text-slate-900', 'shadow-sm');
-        activeNav.classList.remove('text-slate-500');
-    }
+    if (activeNav) activeNav.classList.add('is-active');
 
     const activeMob = document.getElementById(`mob-${tabName}`);
-    if (activeMob) {
-        activeMob.classList.add('bg-slate-900', 'text-white');
-        activeMob.classList.remove('text-slate-500');
-    }
+    if (activeMob) activeMob.classList.add('is-active');
 }
 
 // ============================================================================
-// 4. AUTENTICACIÓN, ROLES Y FLUJO 2FA (TOTP)
+// 5. AUTENTICACIÓN, ROLES (RBAC) Y 2FA (TOTP)
 // ============================================================================
 
 function syncRoleUI() {
@@ -360,8 +408,8 @@ function syncRoleUI() {
     const isPrivileged = role !== 'Usuario Reportador';
     if (modLockIcon) {
         modLockIcon.className = isPrivileged
-            ? 'fa-solid fa-unlock text-emerald-600'
-            : 'fa-solid fa-lock text-slate-500';
+            ? 'fa-solid fa-unlock sem-text-safe'
+            : 'fa-solid fa-lock text-dim';
     }
     if (btnQuickElevate) {
         btnQuickElevate.classList.toggle('hidden', isPrivileged);
@@ -395,16 +443,8 @@ function switchAuthMode(mode) {
     document.getElementById('auth-role-wrap').classList.toggle('hidden', !isReg);
     document.getElementById('auth-submit-btn').textContent = isReg ? 'Crear Cuenta' : 'Ingresar al Sistema';
 
-    const tabLogin = document.getElementById('auth-tab-login');
-    const tabRegister = document.getElementById('auth-tab-register');
-
-    tabLogin.className = isReg
-        ? 'flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 transition'
-        : 'flex-1 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm transition';
-
-    tabRegister.className = isReg
-        ? 'flex-1 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-sm transition'
-        : 'flex-1 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 transition';
+    document.getElementById('auth-tab-login').classList.toggle('is-active', !isReg);
+    document.getElementById('auth-tab-register').classList.toggle('is-active', isReg);
 }
 
 function fillCreds(email, password) {
@@ -429,13 +469,7 @@ async function handleAuthSubmit(event) {
             return;
         }
 
-        appState.users[email] = {
-            name: displayName,
-            email,
-            password,
-            role: selectedRole
-        };
-
+        appState.users[email] = { name: displayName, email, password, role: selectedRole };
         closeAuthModal();
         await addAuditLog('REGISTRO_USUARIO', `Cuenta creada para ${email} (rol: ${selectedRole})`);
 
@@ -449,7 +483,6 @@ async function handleAuthSubmit(event) {
         return;
     }
 
-    // Modo Login
     const existing = appState.users[email];
     if (existing && existing.password !== password) {
         showToast('Contraseña incorrecta. Usa el recuadro de credenciales de prueba.', 'error');
@@ -457,12 +490,7 @@ async function handleAuthSubmit(event) {
         return;
     }
 
-    const userRecord = existing || {
-        name: email.split('@')[0],
-        email,
-        role: 'Usuario Reportador'
-    };
-
+    const userRecord = existing || { name: email.split('@')[0], email, role: 'Usuario Reportador' };
     closeAuthModal();
 
     if (userRecord.role === 'Usuario Reportador') {
@@ -493,11 +521,7 @@ function handleRoleChange(newRole) {
     const mappedEmail = newRole === 'Administrador' ? 'admin@alertasafe.ec' : 'analista@alertasafe.ec';
     const mappedName = appState.users[mappedEmail]?.name || newRole;
 
-    open2FAModal({
-        name: mappedName,
-        email: mappedEmail,
-        role: newRole
-    });
+    open2FAModal({ name: mappedName, email: mappedEmail, role: newRole });
 }
 
 function open2FAModal(pendingUser) {
@@ -553,7 +577,6 @@ async function verify2FA() {
     }
 }
 
-// Contador visual TOTP de 30 segundos en el modal 2FA
 function startTotpClock() {
     const timerEl = document.getElementById('totp-timer');
     if (!timerEl) return;
@@ -564,7 +587,7 @@ function startTotpClock() {
 }
 
 // ============================================================================
-// 5. MOTOR AUTOMÁTICO DE ANÁLISIS DE URLs (< 2.0 SEGUNDOS)
+// 6. MOTOR AUTOMÁTICO DE ANÁLISIS DE URLs (< 2.0 SEGUNDOS)
 // ============================================================================
 
 const SHORTENER_DOMAINS = [
@@ -581,19 +604,12 @@ const LURE_KEYWORDS = [
 
 const RISKY_TLDS = ['.xyz', '.top', '.click', '.info', '.online', '.shop', '.tk', '.ml'];
 
-/**
- * Ejecuta una prueba rápida en 1 clic desde los botones de ejemplo.
- * @param {string} url
- */
 function quickAnalyze(url) {
     const input = document.getElementById('url-input');
     input.value = url;
     document.getElementById('analyze-form').requestSubmit();
 }
 
-/**
- * Precarga el formulario de reporte con la última URL analizada.
- */
 function prefillReportFromScan() {
     if (!appState.lastAnalyzedUrl) return;
     const reportUrlInput = document.getElementById('report-url');
@@ -603,36 +619,27 @@ function prefillReportFromScan() {
     showToast('URL copiada al formulario de reporte.', 'info');
 }
 
-/**
- * Evalúa heurísticamente la URL en 6 capas de inspección.
- * @param {string} rawUrl
- */
 function evaluateUrlHeuristics(rawUrl) {
     const lowerUrl = rawUrl.toLowerCase();
     const parsed = parseNormalizedUrl(rawUrl);
     const host = extractHost(rawUrl);
 
-    // Verificar lista blanca oficial y lista segura validada por analistas
     const isOfficialSafe = appState.verifiedSafeDomains.some(
         safe => host === safe || host.endsWith(`.${safe}`)
     );
 
-    // 1. Lista Negra Global (incluye agregados en tiempo real desde Moderación)
     const inBlacklist = appState.knownBlacklist.some(
         bad => host === bad || host.endsWith(`.${bad}`) || lowerUrl.includes(bad)
     );
 
-    // 2. Certificado SSL/TLS
     const hasHttps = lowerUrl.startsWith('https://');
     const sslValid = hasHttps && !inBlacklist;
 
-    // 3. Acortadores y redirecciones múltiples
     const isShortener = SHORTENER_DOMAINS.some(s => host === s || host.endsWith(`.${s}`));
     const hasRedirectParam = /[?&](url|redirect|next|dest|target)=/i.test(lowerUrl);
     const hasRedirects = isShortener || hasRedirectParam;
     const redirectHops = isShortener ? 3 : (hasRedirectParam ? 2 : 0);
 
-    // 4. Estructura de URL y palabras clave de señuelo local (.ec, .co, .pe, bancos/subsidios)
     const matchedKeywords = LURE_KEYWORDS.filter(k => lowerUrl.includes(k));
     const isRiskyTld = RISKY_TLDS.some(t => host.endsWith(t));
     const isLatamTld = /\.(ec|co|pe)$/i.test(host);
@@ -645,7 +652,6 @@ function evaluateUrlHeuristics(rawUrl) {
         !isOfficialSafe &&
         (matchedKeywords.length > 0 || isRiskyTld || hasIpLiteral || hasAtSymbol || hasPunycode || manyHyphens);
 
-    // 5. Edad del dominio (simulación Whois)
     let domainAgeText = '4 años';
     let isNewDomain = false;
     if (isOfficialSafe) {
@@ -660,7 +666,6 @@ function evaluateUrlHeuristics(rawUrl) {
         isNewDomain = true;
     }
 
-    // 6. Firmas HTML / Visuales (detección de clonación bancaria o formularios señuelo)
     let htmlSignature = 'Original / Limpio';
     let htmlStatus = 'safe';
     if (inBlacklist || (!isOfficialSafe && matchedKeywords.length >= 2)) {
@@ -671,7 +676,6 @@ function evaluateUrlHeuristics(rawUrl) {
         htmlStatus = 'warn';
     }
 
-    // Cálculo de puntaje de riesgo (0 - 100)
     let score = 4;
     if (isOfficialSafe && !inBlacklist) {
         score = hasHttps ? 4 : 18;
@@ -687,7 +691,6 @@ function evaluateUrlHeuristics(rawUrl) {
     }
     score = Math.min(100, Math.max(0, score));
 
-    // Resumen de hallazgos legibles
     const findings = [];
     if (inBlacklist) findings.push('Coincidencia exacta en la Lista Negra Global de AlertaSafe EC.');
     if (!hasHttps) findings.push('Conexión sin cifrado HTTPS (tráfico vulnerable a intercepción).');
@@ -724,9 +727,6 @@ function evaluateUrlHeuristics(rawUrl) {
     };
 }
 
-/**
- * Maneja el envío del analizador con indicador de escaneo en tiempo real (< 2.0s).
- */
 async function handleAnalyze(event) {
     event.preventDefault();
     const rawUrl = document.getElementById('url-input').value.trim();
@@ -753,7 +753,7 @@ async function handleAnalyze(event) {
     ];
 
     for (let i = 0; i < stages.length; i++) {
-        stepLabel.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-slate-700"></i> ${stages[i]}`;
+        stepLabel.innerHTML = `<span class="scan-live-dot"></span> ${stages[i]}`;
         await new Promise(resolve => setTimeout(resolve, 95 + Math.random() * 45));
         elapsedLive.textContent = `${Math.round(performance.now() - startTime)} ms`;
     }
@@ -767,7 +767,7 @@ async function handleAnalyze(event) {
     progressWrap.classList.add('hidden');
 
     appState.lastAnalyzedUrl = rawUrl;
-    document.getElementById('stat-latency').innerHTML = `${elapsed} <span class="text-xs font-normal text-slate-400">ms</span>`;
+    document.getElementById('stat-latency').innerHTML = `${elapsed} <span class="text-xs font-normal text-dim">ms</span>`;
 
     displayAnalysisResult(rawUrl, elapsed, analysis);
     updateExtensionSimulator(rawUrl, analysis.score, analysis);
@@ -788,84 +788,86 @@ function displayAnalysisResult(rawUrl, elapsed, details) {
     const timeEl = document.getElementById('result-time');
     const findingsEl = document.getElementById('result-findings');
 
-    container.classList.remove('hidden');
+    container.classList.remove('hidden', 'animate-result-reveal');
+    void container.offsetWidth;
+    container.classList.add('animate-result-reveal');
+
     timeEl.textContent = `${elapsed} ms`;
     scoreEl.textContent = `${details.score}/100`;
 
     if (details.score >= 70) {
-        banner.className = 'rounded-2xl p-5 border border-red-200 bg-red-50/70 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left';
-        iconWrap.className = 'relative w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0 bg-red-100 text-red-600 pulse-active';
+        banner.className = 'sem-banner-danger rounded-2xl p-5 border flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left transition-all';
+        iconWrap.className = 'sem-icon-danger pulse-active w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0';
         icon.className = 'fa-solid fa-skull-crossbones';
-        badge.className = 'text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-red-600 text-white';
+        badge.className = 'sem-pill-danger text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full';
         badge.textContent = 'Rojo: Phishing / Malicioso';
         title.textContent = '¡PELIGRO! No abras este enlace.';
         desc.textContent = 'Detectamos señales de suplantación diseñadas para robar tus claves o dinero.';
         advice.textContent = 'Recomendación: Cierra el mensaje, no ingreses contraseñas ni códigos SMS.';
-        scoreEl.className = 'text-xl font-bold text-red-600';
+        scoreEl.className = 'text-xl font-bold sem-text-danger';
     } else if (details.score >= 30) {
-        banner.className = 'rounded-2xl p-5 border border-amber-200 bg-amber-50/70 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left';
-        iconWrap.className = 'relative w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0 bg-amber-100 text-amber-600';
+        banner.className = 'sem-banner-warn rounded-2xl p-5 border flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left transition-all';
+        iconWrap.className = 'sem-icon-warn w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0';
         icon.className = 'fa-solid fa-triangle-exclamation';
-        badge.className = 'text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500 text-white';
+        badge.className = 'sem-pill-warn text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full';
         badge.textContent = 'Ámbar: Sospechoso / En revisión';
         title.textContent = 'PRECAUCIÓN. Enlace no confiable.';
         desc.textContent = 'Usa acortadores ocultos, dominio reciente o palabras de engaño frecuentes.';
         advice.textContent = 'Recomendación: Verifica directamente en la app oficial de tu banco o institución.';
-        scoreEl.className = 'text-xl font-bold text-amber-600';
+        scoreEl.className = 'text-xl font-bold sem-text-warn';
     } else {
-        banner.className = 'rounded-2xl p-5 border border-emerald-200 bg-emerald-50/70 flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left';
-        iconWrap.className = 'relative w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0 bg-emerald-100 text-emerald-600';
+        banner.className = 'sem-banner-safe rounded-2xl p-5 border flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left transition-all';
+        iconWrap.className = 'sem-icon-safe w-14 h-14 rounded-full flex items-center justify-center text-2xl shrink-0';
         icon.className = 'fa-solid fa-circle-check';
-        badge.className = 'text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-600 text-white';
+        badge.className = 'sem-pill-safe text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full';
         badge.textContent = 'Verde: Sitio Seguro';
         title.textContent = 'Enlace aparentemente seguro.';
         desc.textContent = 'Tiene certificado válido y no registra reportes maliciosos en la red.';
         advice.textContent = 'Recomendación: Aún así, confirma que el nombre del sitio esté bien escrito.';
-        scoreEl.className = 'text-xl font-bold text-emerald-600';
+        scoreEl.className = 'text-xl font-bold sem-text-safe';
     }
 
-    // Desglose técnico de 6 capas
     const htmlColor =
         details.htmlStatus === 'danger'
-            ? 'text-red-600'
+            ? 'sem-text-danger'
             : details.htmlStatus === 'warn'
-                ? 'text-amber-700'
-                : 'text-emerald-700';
+                ? 'sem-text-warn'
+                : 'sem-text-safe';
 
     document.getElementById('result-checks').innerHTML = `
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
-            <p class="text-[10px] text-slate-500">Estructura / Señuelo</p>
-            <p class="text-xs font-semibold mt-0.5 ${details.structureSuspicious ? 'text-red-600' : 'text-emerald-700'}">
+        <div class="surface-subtle rounded-xl p-2.5 text-center">
+            <p class="text-[10px] text-dim">Estructura / Señuelo</p>
+            <p class="text-xs font-semibold mt-0.5 ${details.structureSuspicious ? 'sem-text-danger' : 'sem-text-safe'}">
                 ${details.structureSuspicious ? `${details.matchedKeywords.length || 1} alerta(s)` : 'Limpia'}
             </p>
         </div>
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
-            <p class="text-[10px] text-slate-500">Certificado SSL/TLS</p>
-            <p class="text-xs font-semibold mt-0.5 ${details.sslValid ? 'text-emerald-700' : (details.hasHttps ? 'text-amber-700' : 'text-red-600')}">
+        <div class="surface-subtle rounded-xl p-2.5 text-center">
+            <p class="text-[10px] text-dim">Certificado SSL/TLS</p>
+            <p class="text-xs font-semibold mt-0.5 ${details.sslValid ? 'sem-text-safe' : (details.hasHttps ? 'sem-text-warn' : 'sem-text-danger')}">
                 ${details.sslValid ? 'Válido (HTTPS)' : (details.hasHttps ? 'No confiable' : 'Sin SSL (HTTP)')}
             </p>
         </div>
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
-            <p class="text-[10px] text-slate-500">Edad Dominio (Whois)</p>
-            <p class="text-xs font-semibold mt-0.5 ${details.isNewDomain ? 'text-amber-700' : 'text-slate-700'}">
+        <div class="surface-subtle rounded-xl p-2.5 text-center">
+            <p class="text-[10px] text-dim">Edad Dominio (Whois)</p>
+            <p class="text-xs font-semibold mt-0.5 ${details.isNewDomain ? 'sem-text-warn' : 'text-heading'}">
                 ${escapeHTML(details.domainAgeText)}
             </p>
         </div>
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
-            <p class="text-[10px] text-slate-500">Acortadores / Saltos</p>
-            <p class="text-xs font-semibold mt-0.5 ${details.hasRedirects ? 'text-amber-700' : 'text-slate-700'}">
+        <div class="surface-subtle rounded-xl p-2.5 text-center">
+            <p class="text-[10px] text-dim">Acortadores / Saltos</p>
+            <p class="text-xs font-semibold mt-0.5 ${details.hasRedirects ? 'sem-text-warn' : 'text-heading'}">
                 ${details.hasRedirects ? `Detectado (${details.redirectHops} saltos)` : 'Enlace directo'}
             </p>
         </div>
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
-            <p class="text-[10px] text-slate-500">Firmas HTML / Visual</p>
+        <div class="surface-subtle rounded-xl p-2.5 text-center">
+            <p class="text-[10px] text-dim">Firmas HTML / Visual</p>
             <p class="text-xs font-semibold mt-0.5 ${htmlColor}">
                 ${escapeHTML(details.htmlSignature)}
             </p>
         </div>
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-center">
-            <p class="text-[10px] text-slate-500">Lista Negra Global</p>
-            <p class="text-xs font-semibold mt-0.5 ${details.inBlacklist ? 'text-red-600' : 'text-emerald-700'}">
+        <div class="surface-subtle rounded-xl p-2.5 text-center">
+            <p class="text-[10px] text-dim">Lista Negra Global</p>
+            <p class="text-xs font-semibold mt-0.5 ${details.inBlacklist ? 'sem-text-danger' : 'sem-text-safe'}">
                 ${details.inBlacklist ? 'Bloqueado' : 'Sin coincidencias'}
             </p>
         </div>
@@ -874,8 +876,8 @@ function displayAnalysisResult(rawUrl, elapsed, details) {
     if (details.findings.length > 0) {
         findingsEl.classList.remove('hidden');
         findingsEl.innerHTML = `
-            <p class="font-semibold text-slate-700 mb-1">Observaciones del análisis (<span class="font-mono">${escapeHTML(rawUrl)}</span>):</p>
-            <ul class="list-disc pl-4 space-y-0.5 text-slate-600">
+            <p class="font-semibold text-heading mb-1">Observaciones del análisis (<span class="font-mono">${escapeHTML(rawUrl)}</span>):</p>
+            <ul class="list-disc pl-4 space-y-0.5 text-sub">
                 ${details.findings.map(f => `<li>${escapeHTML(f)}</li>`).join('')}
             </ul>
         `;
@@ -885,7 +887,7 @@ function displayAnalysisResult(rawUrl, elapsed, details) {
 }
 
 // ============================================================================
-// 6. SIMULADOR INTERACTIVO DE EXTENSIÓN MANIFEST V3
+// 7. SIMULADOR INTERACTIVO DE EXTENSIÓN MANIFEST V3
 // ============================================================================
 
 function updateExtensionSimulator(url, score, details = null) {
@@ -899,33 +901,33 @@ function updateExtensionSimulator(url, score, details = null) {
     const overlayBox = document.getElementById('ext-overlay-box');
 
     if (score >= 70) {
-        dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 transition-colors';
-        iconWrap.className = 'w-11 h-11 mx-auto rounded-full bg-red-50 text-red-600 border border-red-200 flex items-center justify-center text-lg mb-2.5 transition-colors';
+        dot.className = 'w-2.5 h-2.5 rounded-full sem-dot-danger transition-colors';
+        iconWrap.className = 'sem-icon-danger w-11 h-11 mx-auto rounded-full flex items-center justify-center text-lg mb-2.5 transition-colors';
         iconWrap.innerHTML = '<i class="fa-solid fa-ban"></i>';
         title.textContent = '¡Acceso Bloqueado!';
         sub.textContent = details?.inBlacklist
             ? 'Dominio bloqueado en la Lista Negra Global.'
             : 'Phishing detectado por heurística en tiempo real.';
         ruleMode.textContent = 'declarativeNetRequest: BLOCK';
-        overlayBox.className = 'rounded-lg p-2.5 border text-xs bg-red-50 border-red-200 text-red-800 font-medium';
+        overlayBox.className = 'sem-badge-danger rounded-lg p-2.5 text-xs font-medium';
         overlayBox.textContent = 'Pantalla roja preventiva activada: se impidió la carga del formulario fraudulento.';
     } else if (score >= 30) {
-        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 transition-colors';
-        iconWrap.className = 'w-11 h-11 mx-auto rounded-full bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center text-lg mb-2.5 transition-colors';
+        dot.className = 'w-2.5 h-2.5 rounded-full sem-dot-warn transition-colors';
+        iconWrap.className = 'sem-icon-warn w-11 h-11 mx-auto rounded-full flex items-center justify-center text-lg mb-2.5 transition-colors';
         iconWrap.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i>';
         title.textContent = 'Navegue con Precaución';
         sub.textContent = 'Sitio sospechoso o acortado bajo observación.';
         ruleMode.textContent = 'declarativeNetRequest: WARN';
-        overlayBox.className = 'rounded-lg p-2.5 border text-xs bg-amber-50 border-amber-200 text-amber-800 font-medium';
+        overlayBox.className = 'sem-badge-warn rounded-lg p-2.5 text-xs font-medium';
         overlayBox.textContent = 'Banner superior ámbar insertado: advierte al usuario antes de enviar datos.';
     } else {
-        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 transition-colors';
-        iconWrap.className = 'w-11 h-11 mx-auto rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center text-lg mb-2.5 transition-colors';
+        dot.className = 'w-2.5 h-2.5 rounded-full sem-dot-safe transition-colors';
+        iconWrap.className = 'sem-icon-safe w-11 h-11 mx-auto rounded-full flex items-center justify-center text-lg mb-2.5 transition-colors';
         iconWrap.innerHTML = '<i class="fa-solid fa-circle-check"></i>';
         title.textContent = 'Sitio Verificado y Seguro';
         sub.textContent = 'Sin reportes de phishing en la red AlertaSafe EC.';
         ruleMode.textContent = 'declarativeNetRequest: ALLOW';
-        overlayBox.className = 'rounded-lg p-2.5 border text-xs bg-emerald-50 border-emerald-200 text-emerald-800 font-medium';
+        overlayBox.className = 'sem-badge-safe rounded-lg p-2.5 text-xs font-medium';
         overlayBox.textContent = 'Navegación protegida sin bloqueos activos.';
     }
 }
@@ -938,7 +940,7 @@ function toggleExtOverlayPreview() {
 }
 
 // ============================================================================
-// 7. MÓDULO DE REPORTE MULTI-CANAL Y CAPTURAS DE PANTALLA
+// 8. MÓDULO DE REPORTE MULTI-CANAL Y CAPTURAS DE PANTALLA
 // ============================================================================
 
 function previewScreenshot(event) {
@@ -1032,35 +1034,32 @@ function renderCommunityFeed() {
     container.innerHTML = appState.reports.slice(0, 6).map(r => {
         const badgeClass =
             r.status === 'Phishing Confirmado'
-                ? 'bg-red-50 text-red-700 border-red-200'
+                ? 'sem-badge-danger'
                 : (r.status === 'Sitio Seguro' || r.status === 'Falso Positivo')
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-amber-50 text-amber-700 border-amber-200';
+                    ? 'sem-badge-safe'
+                    : 'sem-badge-warn';
 
         return `
-            <div class="bg-slate-50 border border-slate-200/80 hover:border-slate-300 rounded-xl p-3 transition">
+            <div class="surface-subtle rounded-xl p-3">
                 <div class="flex items-center justify-between gap-2 mb-1">
-                    <span class="text-[10px] font-mono text-slate-500">${escapeHTML(r.id)} &bull; ${escapeHTML(r.channel)}</span>
-                    <span class="text-[10px] font-medium px-2 py-0.5 rounded-full border ${badgeClass}">${escapeHTML(r.status)}</span>
+                    <span class="text-[10px] font-mono text-dim">${escapeHTML(r.id)} &bull; ${escapeHTML(r.channel)}</span>
+                    <span class="text-[10px] font-medium px-2 py-0.5 rounded-full ${badgeClass}">${escapeHTML(r.status)}</span>
                 </div>
-                <p class="text-xs font-mono text-slate-800 truncate">${escapeHTML(r.url)}</p>
-                <p class="text-[11px] text-slate-500 mt-1 line-clamp-1">"${escapeHTML(r.context)}"</p>
+                <p class="text-xs font-mono text-heading truncate">${escapeHTML(r.url)}</p>
+                <p class="text-[11px] text-sub mt-1 line-clamp-1">"${escapeHTML(r.context)}"</p>
             </div>
         `;
     }).join('');
 }
 
 // ============================================================================
-// 8. PANEL DE MODERACIÓN Y LISTA NEGRA GLOBAL
+// 9. PANEL DE MODERACIÓN Y LISTA NEGRA GLOBAL
 // ============================================================================
 
 function setModStatusFilter(status) {
     appState.modStatusFilter = status;
     document.querySelectorAll('.mod-filter-btn').forEach(btn => {
-        const isActive = btn.dataset.filter === status;
-        btn.className = isActive
-            ? 'mod-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-white transition'
-            : 'mod-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+        btn.classList.toggle('is-active', btn.dataset.filter === status);
     });
     renderModerationTable();
 }
@@ -1093,7 +1092,7 @@ function renderModerationTable() {
     if (filtered.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="5" class="py-8 text-center text-xs text-slate-400">
+                <td colspan="5" class="py-8 text-center text-xs text-dim">
                     No se encontraron reportes con los filtros actuales.
                 </td>
             </tr>
@@ -1104,32 +1103,32 @@ function renderModerationTable() {
     tbody.innerHTML = filtered.map(r => {
         let statusBadge = '';
         if (r.status === 'Phishing Confirmado') {
-            statusBadge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-medium bg-red-50 text-red-700 border border-red-200">Phishing Confirmado</span>`;
+            statusBadge = `<span class="sem-badge-danger px-2.5 py-1 rounded-full text-[11px] font-medium">Phishing Confirmado</span>`;
         } else if (r.status === 'Sitio Seguro' || r.status === 'Falso Positivo') {
-            statusBadge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">${escapeHTML(r.status)}</span>`;
+            statusBadge = `<span class="sem-badge-safe px-2.5 py-1 rounded-full text-[11px] font-medium">${escapeHTML(r.status)}</span>`;
         } else {
-            statusBadge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">En Revisión</span>`;
+            statusBadge = `<span class="sem-badge-warn px-2.5 py-1 rounded-full text-[11px] font-medium">En Revisión</span>`;
         }
 
         const scoreClass = r.riskScore >= 70
-            ? 'text-red-600'
+            ? 'sem-text-danger'
             : r.riskScore >= 30
-                ? 'text-amber-600'
-                : 'text-emerald-700';
+                ? 'sem-text-warn'
+                : 'sem-text-safe';
 
         const screenshotBtn = r.screenshot
-            ? `<button type="button" onclick="openScreenshotModal('${escapeHTML(r.id)}')" class="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 hover:text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md transition">
+            ? `<button type="button" onclick="openScreenshotModal('${escapeHTML(r.id)}')" class="btn-chip mt-1 text-[11px] py-0.5 px-2">
                    <i class="fa-regular fa-image"></i> Ver captura
                </button>`
             : '';
 
         return `
-            <tr class="hover:bg-slate-50 transition">
+            <tr>
                 <td class="py-3.5 pr-4 align-top">
-                    <p class="font-mono text-xs text-slate-900 max-w-[230px] truncate" title="${escapeHTML(r.url)}">${escapeHTML(r.url)}</p>
-                    <span class="text-[11px] text-slate-400">${escapeHTML(r.id)} &bull; ${escapeHTML(r.channel)}</span>
+                    <p class="font-mono text-xs text-heading max-w-[230px] truncate" title="${escapeHTML(r.url)}">${escapeHTML(r.url)}</p>
+                    <span class="text-[11px] text-dim">${escapeHTML(r.id)} &bull; ${escapeHTML(r.channel)}</span>
                 </td>
-                <td class="py-3.5 px-4 text-xs text-slate-600 max-w-[250px] align-top">
+                <td class="py-3.5 px-4 text-xs text-sub max-w-[250px] align-top">
                     <p class="line-clamp-2">${escapeHTML(r.context)}</p>
                     ${screenshotBtn}
                 </td>
@@ -1140,17 +1139,17 @@ function renderModerationTable() {
                 <td class="py-3.5 pl-4 text-right align-top whitespace-nowrap">
                     ${canModerate ? `
                         <div class="inline-flex flex-wrap justify-end gap-1.5">
-                            <button type="button" onclick="classifyReport('${escapeHTML(r.id)}', 'Phishing Confirmado')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-red-600 text-white text-xs font-medium transition">
+                            <button type="button" onclick="classifyReport('${escapeHTML(r.id)}', 'Phishing Confirmado')" class="btn-classify-danger">
                                 Phishing Confirmado
                             </button>
-                            <button type="button" onclick="classifyReport('${escapeHTML(r.id)}', 'Sitio Seguro')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-600 text-slate-700 hover:text-white border border-slate-200 text-xs font-medium transition">
+                            <button type="button" onclick="classifyReport('${escapeHTML(r.id)}', 'Sitio Seguro')" class="btn-classify-safe">
                                 Sitio Seguro
                             </button>
-                            <button type="button" onclick="classifyReport('${escapeHTML(r.id)}', 'Falso Positivo')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-medium transition">
+                            <button type="button" onclick="classifyReport('${escapeHTML(r.id)}', 'Falso Positivo')" class="btn-classify-neutral">
                                 Falso Positivo
                             </button>
                         </div>
-                    ` : `<span class="text-[11px] text-slate-400 italic">Requiere Analista / Admin (2FA)</span>`}
+                    ` : `<span class="text-[11px] text-dim italic">Requiere Analista / Admin (2FA)</span>`}
                 </td>
             </tr>
         `;
@@ -1164,7 +1163,7 @@ function renderBlacklistTags() {
 
     pill.textContent = `${appState.knownBlacklist.length} dominios`;
     container.innerHTML = appState.knownBlacklist.map(domain => `
-        <span class="inline-flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 rounded-lg bg-red-50 text-red-700 border border-red-200">
+        <span class="sem-badge-danger inline-flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 rounded-lg">
             <i class="fa-solid fa-ban text-[10px]"></i> ${escapeHTML(domain)}
         </span>
     `).join('');
@@ -1203,7 +1202,6 @@ async function classifyReport(id, newStatus) {
         showToast(`<strong>${escapeHTML(id)}</strong> clasificado como ${escapeHTML(newStatus)}.`, 'success');
     }
 
-    // Si la URL analizada actualmente coincide, sincronizar el simulador de extensión
     if (appState.lastAnalyzedUrl && extractHost(appState.lastAnalyzedUrl) === host) {
         const refreshed = evaluateUrlHeuristics(appState.lastAnalyzedUrl);
         updateExtensionSimulator(appState.lastAnalyzedUrl, refreshed.score, refreshed);
@@ -1221,7 +1219,7 @@ async function classifyReport(id, newStatus) {
 }
 
 // ============================================================================
-// 9. BITÁCORA INMUTABLE (HASH CHAIN SHA-256) Y EXPORTACIÓN CSV
+// 10. BITÁCORA INMUTABLE SHA-256 Y EXPORTACIÓN CSV
 // ============================================================================
 
 async function addAuditLog(action, detail) {
@@ -1236,16 +1234,7 @@ async function addAuditLog(action, detail) {
     const payload = `${id}|${timestamp}|${ip}|${actor}|${action}|${detail}|${prevHash}`;
     const hash = await sha256(payload);
 
-    appState.auditLogs.push({
-        id,
-        timestamp,
-        ip,
-        actor,
-        action,
-        detail,
-        prevHash,
-        hash
-    });
+    appState.auditLogs.push({ id, timestamp, ip, actor, action, detail, prevHash, hash });
 
     renderAuditLogs();
     updateStats();
@@ -1256,23 +1245,23 @@ function renderAuditLogs() {
     if (!tbody) return;
 
     tbody.innerHTML = [...appState.auditLogs].reverse().map(log => `
-        <tr class="hover:bg-slate-50 transition">
+        <tr>
             <td class="py-3 pr-3 whitespace-nowrap align-top">
-                <span class="text-slate-900 font-semibold">${escapeHTML(log.id)}</span><br>
-                <span class="text-slate-400 text-[10px]">${escapeHTML(log.timestamp)}</span>
+                <span class="text-heading font-semibold">${escapeHTML(log.id)}</span><br>
+                <span class="text-dim text-[10px]">${escapeHTML(log.timestamp)}</span>
             </td>
-            <td class="py-3 px-3 text-slate-600 whitespace-nowrap align-top">${escapeHTML(log.ip)}</td>
-            <td class="py-3 px-3 text-slate-700 whitespace-nowrap align-top font-sans text-xs">${escapeHTML(log.actor)}</td>
+            <td class="py-3 px-3 text-sub whitespace-nowrap align-top">${escapeHTML(log.ip)}</td>
+            <td class="py-3 px-3 text-sub whitespace-nowrap align-top font-sans text-xs">${escapeHTML(log.actor)}</td>
             <td class="py-3 px-3 align-top">
-                <span class="text-slate-900 font-semibold">${escapeHTML(log.action)}</span><br>
-                <span class="text-slate-500 text-[11px] font-sans">${escapeHTML(log.detail)}</span>
+                <span class="text-heading font-semibold">${escapeHTML(log.action)}</span><br>
+                <span class="text-sub text-[11px] font-sans">${escapeHTML(log.detail)}</span>
             </td>
             <td class="py-3 pl-3 align-top">
                 <div class="space-y-1">
-                    <span class="text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded inline-block max-w-[190px] truncate" title="Hash SHA-256: ${escapeHTML(log.hash)}">
+                    <span class="surface-subtle text-heading px-2 py-0.5 rounded inline-block max-w-[190px] truncate" title="Hash SHA-256: ${escapeHTML(log.hash)}">
                         ${escapeHTML(log.hash)}
                     </span>
-                    <div class="text-[10px] text-slate-400 max-w-[190px] truncate" title="Prev: ${escapeHTML(log.prevHash)}">
+                    <div class="text-[10px] text-dim max-w-[190px] truncate" title="Prev: ${escapeHTML(log.prevHash)}">
                         prev: ${escapeHTML(log.prevHash)}
                     </div>
                 </div>
@@ -1302,22 +1291,22 @@ async function verifyAuditIntegrity() {
     if (banner) {
         banner.classList.remove('hidden');
         if (valid) {
-            banner.className = 'mb-4 p-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs flex items-center justify-between gap-3';
+            banner.className = 'sem-badge-safe mb-4 p-3.5 rounded-xl text-xs flex items-center justify-between gap-3';
             banner.innerHTML = `
                 <div class="flex items-center gap-2 font-medium">
-                    <i class="fa-solid fa-circle-check text-emerald-600 text-sm"></i>
+                    <i class="fa-solid fa-circle-check text-sm"></i>
                     <span>Integridad criptográfica SHA-256 verificada: ${appState.auditLogs.length} de ${appState.auditLogs.length} registros intactos.</span>
                 </div>
-                <span class="font-mono text-[11px] bg-white px-2 py-0.5 rounded border border-emerald-200">CHAIN OK</span>
+                <span class="surface-inset font-mono text-[11px] px-2 py-0.5 rounded text-heading">CHAIN OK</span>
             `;
         } else {
-            banner.className = 'mb-4 p-3.5 rounded-xl border border-red-200 bg-red-50 text-red-800 text-xs flex items-center justify-between gap-3';
+            banner.className = 'sem-badge-danger mb-4 p-3.5 rounded-xl text-xs flex items-center justify-between gap-3';
             banner.innerHTML = `
                 <div class="flex items-center gap-2 font-medium">
-                    <i class="fa-solid fa-circle-exclamation text-red-600 text-sm"></i>
+                    <i class="fa-solid fa-circle-exclamation text-sm"></i>
                     <span>¡Alteración detectada en la cadena de auditoría en el registro ${escapeHTML(failedId)}!</span>
                 </div>
-                <span class="font-mono text-[11px] bg-white px-2 py-0.5 rounded border border-red-200">TAMPERED</span>
+                <span class="surface-inset font-mono text-[11px] px-2 py-0.5 rounded text-heading">TAMPERED</span>
             `;
         }
     }
@@ -1371,17 +1360,40 @@ function updateStats() {
 }
 
 // ============================================================================
-// 10. INICIALIZACIÓN DEL SISTEMA
+// 11. INICIALIZACIÓN Y EVENTOS GLOBALES
 // ============================================================================
 
+window.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+        close2FAModal();
+        closeAuthModal();
+        closeScreenshotModal();
+    }
+});
+
 window.addEventListener('DOMContentLoaded', async () => {
+    applyTheme(getPreferredTheme(), false);
+
+    if (window.matchMedia) {
+        const media = window.matchMedia('(prefers-color-scheme: dark)');
+        media.addEventListener('change', e => {
+            try {
+                if (!localStorage.getItem(THEME_STORAGE_KEY)) {
+                    applyTheme(e.matches ? 'dark' : 'light', false);
+                }
+            } catch {
+                // Ignora si localStorage no está disponible
+            }
+        });
+    }
+
     startTotpClock();
     syncRoleUI();
     renderBlacklistTags();
     renderCommunityFeed();
     updateStats();
 
-    await addAuditLog('INICIO_SISTEMA', 'Carga de lista negra regional y motor heurístico v2.2');
+    await addAuditLog('INICIO_SISTEMA', 'Carga de lista negra regional y motor heurístico v2.3');
     await addAuditLog('CLASIFICACION_AUTO', 'REP-104 marcado como Phishing Confirmado (95/100)');
     await addAuditLog('REPORTE_RECIBIDO', 'REP-105 recibido vía WhatsApp (En Revisión)');
 });
